@@ -100,7 +100,7 @@ export default function StatsPage() {
     <div className="mx-auto flex h-full w-full max-w-3xl flex-col">
       {globalQ.data && (
         <div className="grid shrink-0 grid-cols-4 gap-2 px-3 py-3 text-center text-xs">
-          <Stat label="Spiele" value={globalQ.data.total_matches} to="/stats/games" />
+          <Stat label="Games" value={globalQ.data.total_matches} to="/stats/games" />
           <Stat label="2v2" value={globalQ.data.doubles_matches} to="/stats/games?mode=doubles" />
           <Stat label="1v1" value={globalQ.data.singles_matches} to="/stats/games?mode=singles" />
         </div>
@@ -118,12 +118,12 @@ export default function StatsPage() {
       <div className="shrink-0 border-t border-line bg-paper px-3 pb-3 pt-3">
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <h3 className="text-xs uppercase tracking-wider text-ink2">Elo-Verlauf</h3>
+            <h3 className="text-xs uppercase tracking-wider text-ink2">Elo history</h3>
             <button
               type="button"
               onClick={() => setChartFullscreen(true)}
               className="rounded p-0.5 text-ink2 hover:text-ink"
-              aria-label="Vollbild"
+              aria-label="Full screen"
             >
               <FullscreenIcon />
             </button>
@@ -141,7 +141,7 @@ export default function StatsPage() {
               type="button"
               onClick={() => setChartFullscreen(false)}
               className="flex h-8 w-8 items-center justify-center rounded-full text-xl text-ink2 ring-1 ring-line hover:text-ink"
-              aria-label="Vollbild schließen"
+              aria-label="Exit full screen"
             >
               ×
             </button>
@@ -185,18 +185,18 @@ function Stat({ label, value, to }: { label: string; value: number; to: string }
   );
 }
 
-type SortKey = 'doppel' | 'attacker' | 'defender' | 'singles';
+type SortKey = 'doubles' | 'attacker' | 'defender' | 'singles';
 type SortDir = 'asc' | 'desc';
 
 function ratingFor(u: User, key: SortKey): number {
-  if (key === 'doppel') return (u.rating_attacker + u.rating_defender) / 2;
+  if (key === 'doubles') return (u.rating_attacker + u.rating_defender) / 2;
   if (key === 'attacker') return u.rating_attacker;
   if (key === 'defender') return u.rating_defender;
   return u.rating_singles;
 }
 
 function gamesFor(u: User, key: SortKey): number {
-  if (key === 'doppel') return u.games_attacker + u.games_defender;
+  if (key === 'doubles') return u.games_attacker + u.games_defender;
   if (key === 'attacker') return u.games_attacker;
   if (key === 'defender') return u.games_defender;
   return u.games_singles;
@@ -215,7 +215,7 @@ function Leaderboard({
   highlightedPlayer: number | null;
   onHighlight: (id: number) => void;
 }) {
-  const [sortBy, setSortBy] = useState<SortKey>('doppel');
+  const [sortBy, setSortBy] = useState<SortKey>('doubles');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
 
   function toggle(key: SortKey) {
@@ -240,19 +240,19 @@ function Leaderboard({
 
   if (players.length === 0) {
     return (
-      <div className="px-3 pt-2 text-sm text-ink2">Keine Benutzer.</div>
+      <div className="px-3 pt-2 text-sm text-ink2">No users.</div>
     );
   }
   return (
     <div className="px-3">
       <div className="overflow-hidden rounded-xl bg-surface ring-1 ring-line">
         <div className={`${GRID} border-b border-line bg-paper px-3 py-2 text-[10px] uppercase tracking-wider text-ink2`}>
-          <div>Spieler</div>
-          <SortHeader label="Doppel" col="doppel" sortBy={sortBy} sortDir={sortDir} onClick={toggle} />
-          <SortHeader label="Sturm" col="attacker" sortBy={sortBy} sortDir={sortDir} onClick={toggle} small />
-          <SortHeader label="Abwehr" col="defender" sortBy={sortBy} sortDir={sortDir} onClick={toggle} small />
+          <div>Player</div>
+          <SortHeader label="Doubles" col="doubles" sortBy={sortBy} sortDir={sortDir} onClick={toggle} />
+          <SortHeader label="Attacker" col="attacker" sortBy={sortBy} sortDir={sortDir} onClick={toggle} small />
+          <SortHeader label="Defender" col="defender" sortBy={sortBy} sortDir={sortDir} onClick={toggle} small />
           <div className="mx-1 h-4 w-px bg-line" />
-          <SortHeader label="Einzel" col="singles" sortBy={sortBy} sortDir={sortDir} onClick={toggle} />
+          <SortHeader label="Singles" col="singles" sortBy={sortBy} sortDir={sortDir} onClick={toggle} />
         </div>
         {sorted.map((u) => {
           const color = colorByUserId.get(u.id);
@@ -350,7 +350,7 @@ function ModePicker({
             mode === 'doubles' ? 'bg-pitch text-white font-semibold' : 'text-ink2'
           }`}
         >
-          Doppel
+          Doubles
         </button>
         <span className="mx-0.5 h-3 w-px bg-line" />
         <button
@@ -359,7 +359,7 @@ function ModePicker({
             mode === 'attacker' ? 'bg-pitch text-white font-semibold' : 'text-ink2'
           }`}
         >
-          Sturm
+          Attacker
         </button>
         <button
           onClick={() => onChange('defender')}
@@ -367,7 +367,7 @@ function ModePicker({
             mode === 'defender' ? 'bg-pitch text-white font-semibold' : 'text-ink2'
           }`}
         >
-          Abwehr
+          Defender
         </button>
       </span>
       <button
@@ -376,7 +376,7 @@ function ModePicker({
           mode === 'singles' ? 'bg-pitch text-white font-semibold' : 'text-ink2'
         }`}
       >
-        Einzel
+        Singles
       </button>
     </div>
   );
@@ -477,7 +477,7 @@ function ProgressionChart({
   if (activePlayers.length === 0) {
     return (
       <div className="flex h-52 items-center justify-center rounded-xl bg-surface text-sm text-ink2 ring-1 ring-line">
-        Noch keine Spiele in diesem Modus.
+        No games in this mode yet.
       </div>
     );
   }

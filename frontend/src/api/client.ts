@@ -27,8 +27,16 @@ function applyOrgOverride(path: string): string {
   return `${path}${sep}org_id=${orgOverride}`;
 }
 
+async function fetchApi(path: string, options: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, options);
+  } catch {
+    throw new ApiError(0, 'Could not connect to Kicker. Check your connection and try again.');
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(applyOrgOverride(path), {
+  const res = await fetchApi(applyOrgOverride(path), {
     method,
     credentials: 'include',
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -38,7 +46,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 async function requestForm<T>(method: string, path: string, form: FormData): Promise<T> {
-  const res = await fetch(applyOrgOverride(path), {
+  const res = await fetchApi(applyOrgOverride(path), {
     method,
     credentials: 'include',
     body: form,
@@ -48,7 +56,7 @@ async function requestForm<T>(method: string, path: string, form: FormData): Pro
 
 async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    let detail = res.statusText;
+    let detail = `Kicker could not complete the request (HTTP ${res.status}).`;
     try {
       const data = (await res.json()) as { detail?: string | { loc: string[]; msg: string }[] };
       if (typeof data.detail === 'string') detail = data.detail;

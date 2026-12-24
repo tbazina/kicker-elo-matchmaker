@@ -22,13 +22,13 @@ export default function AppLayout({ user }: { user: User | null }) {
       {overrideOrg && (
         <div className="flex items-center justify-between bg-accent px-3 py-1.5 text-xs text-white">
           <span>
-            Org-Kontext: <span className="font-semibold">{overrideOrg.name}</span>
+            Current organisation: <span className="font-semibold">{overrideOrg.name}</span>
           </span>
           <button
             onClick={() => { setOrgOverride(null); window.location.reload(); }}
             className="rounded bg-white/20 px-2 py-0.5 font-medium hover:bg-white/30"
           >
-            Zurück zu meiner Org
+            Back to my organisation
           </button>
         </div>
       )}
@@ -41,24 +41,24 @@ export default function AppLayout({ user }: { user: User | null }) {
           end
           className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}
         >
-          Spiel
+          Game
         </NavLink>
         {user && <>
-          <NavLink to="/office" className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}>Warteliste</NavLink>
-          <NavLink to="/tournaments" className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}>Turniere</NavLink>
+          <NavLink to="/office" className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}>Queue</NavLink>
+          <NavLink to="/tournaments" className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}>Tournaments</NavLink>
         </>}
         <NavLink
           to="/stats"
           className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}
         >
-          Statistik
+          Stats
         </NavLink>
         {user && (user.role === 'admin' || user.role === 'moderator') && (
           <NavLink
             to="/admin/users"
             className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}
           >
-            Verwaltung
+            Admin
           </NavLink>
         )}
         {user ? (
@@ -66,14 +66,14 @@ export default function AppLayout({ user }: { user: User | null }) {
             to={`/stats/users/${user.id}`}
             className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}
           >
-            Profil
+            Profile
           </NavLink>
         ) : (
           <NavLink
             to="/login"
             className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}
           >
-            Anmelden
+            Sign in
           </NavLink>
         )}
       </nav>

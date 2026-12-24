@@ -1,3 +1,4 @@
+import { formatTime } from '../utils/date';
 import { Link } from 'react-router-dom';
 
 import { useMe } from '../api/hooks';
@@ -39,7 +40,7 @@ export default function MatchCard({
   const team2 = match.players
     .filter((p) => p.team === 2)
     .sort((a, b) => pitchOrder(a.position, 2) - pitchOrder(b.position, 2));
-  const displayDate = date ?? new Date(match.created_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const displayDate = date ?? formatTime(new Date(match.created_at));
 
   return (
     <div className={`relative rounded-xl bg-paper p-3 ring-1 ring-line ${className ?? ''}`}>
@@ -58,7 +59,7 @@ export default function MatchCard({
               onClick={onCorrect}
               className="rounded px-1 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/10"
             >
-              Korrigieren
+              Correct
             </button>
           )}
         </span>

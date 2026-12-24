@@ -24,7 +24,7 @@ function NumberStepper({
         type="button"
         onClick={() => onChange(clamp(value - step))}
         className="h-10 w-10 rounded-lg bg-paper text-2xl ring-1 ring-line"
-        aria-label="Verringern"
+        aria-label="Decrease"
       >
         −
       </button>
@@ -41,7 +41,7 @@ function NumberStepper({
         type="button"
         onClick={() => onChange(clamp(value + step))}
         className="h-10 w-10 rounded-lg bg-paper text-2xl ring-1 ring-line"
-        aria-label="Erhöhen"
+        aria-label="Increase"
       >
         +
       </button>
@@ -70,9 +70,9 @@ export default function SettingsModal({
   const [theme, setTheme] = useTheme();
 
   return (
-    <Modal open={open} onClose={onClose} title="Spieleinstellungen">
+    <Modal open={open} onClose={onClose} title="Game settings">
       <div className="mb-4">
-        <span className="mb-1 block text-sm text-ink2">Modus</span>
+        <span className="mb-1 block text-sm text-ink2">Mode</span>
         <div className="flex rounded-lg bg-paper p-0.5 ring-1 ring-line">
           <button
             type="button"
@@ -96,12 +96,12 @@ export default function SettingsModal({
       </div>
 
       <div className="mb-4">
-        <span className="mb-1 block text-sm text-ink2">Tore zum Sieg</span>
+        <span className="mb-1 block text-sm text-ink2">Goals to win</span>
         <NumberStepper value={goalsToWin} onChange={setGoalsToWin} min={1} max={99} />
       </div>
 
       <div className="mb-4">
-        <span className="mb-1 block text-sm text-ink2">Erscheinungsbild</span>
+        <span className="mb-1 block text-sm text-ink2">Appearance</span>
         <div className="flex rounded-lg bg-paper p-0.5 ring-1 ring-line">
           <button
             type="button"
@@ -110,7 +110,7 @@ export default function SettingsModal({
               theme === 'light' ? 'bg-pitch text-white font-semibold' : 'text-ink2'
             }`}
           >
-            Hell
+            Light
           </button>
           <button
             type="button"
@@ -119,7 +119,7 @@ export default function SettingsModal({
               theme === 'dark' ? 'bg-pitch text-white font-semibold' : 'text-ink2'
             }`}
           >
-            Dunkel
+            Dark
           </button>
         </div>
       </div>
@@ -161,7 +161,7 @@ function AdminSettings({
         disabled={update.isPending || !goalsChanged}
         className="w-full rounded-lg bg-accent py-2 text-sm font-medium text-white disabled:opacity-50"
       >
-        {update.isPending ? 'Speichert…' : 'Einstellungen speichern'}
+        {update.isPending ? 'Saving…' : 'Save settings'}
       </button>
     </div>
   );

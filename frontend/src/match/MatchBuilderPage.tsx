@@ -66,21 +66,26 @@ function buildMatchupSentence(
   if (mode === 'singles') {
     const a = name(`team${first}.singles`);
     const b = name(`team${other}.singles`);
-    return a && b ? `${a} gegen ${b}` : null;
+    return a && b ? `${a} versus ${b}` : null;
   }
   const fa = name(`team${first}.attacker`);
   const fd = name(`team${first}.defender`);
   const oa = name(`team${other}.attacker`);
   const od = name(`team${other}.defender`);
   if (!fa || !fd || !oa || !od) return null;
-  return `${fa} mit ${fd} gegen ${oa} mit ${od}`;
+  return `${fa} with ${fd} versus ${oa} with ${od}`;
 }
 
-function speakGerman(text: string): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+function announceLineup(text: string): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  const voices = window.speechSynthesis.getVoices();
+  const voice = voices.find((item) => item.lang.toLowerCase() === 'en-gb')
+    ?? voices.find((item) => /^en(?:-|$)/i.test(item.lang));
+  if (!voice) return false;
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'de-DE';
+  u.voice = voice;
+  u.lang = voice.lang;
 
   // iOS Safari 17+ honors this to duck/interrupt background audio.
   // Other browsers ignore the property without throwing.
@@ -105,6 +110,7 @@ function speakGerman(text: string): void {
   u.onend = restore;
   u.onerror = restore;
   window.speechSynthesis.speak(u);
+  return true;
 }
 
 export default function MatchBuilderPage() {
@@ -315,9 +321,10 @@ export default function MatchBuilderPage() {
         ? 1
         : 2;
 
+  const [speechStatus, setSpeechStatus] = useState('');
   function onSpeak() {
     const sentence = buildMatchupSentence(mode, slots, usersById, ballTeam);
-    if (sentence) speakGerman(sentence);
+    if (sentence) setSpeechStatus(announceLineup(sentence) ? '' : 'An English voice is unavailable. Try again or check your device settings.');
   }
 
   // Auto-balance only after a tap (which doesn't choose a position). Dragging
@@ -449,13 +456,13 @@ export default function MatchBuilderPage() {
     <DndContext sensors={sensors} onDragEnd={onDragEnd} autoScroll={false}>
     <div className="mx-auto h-full max-w-5xl overflow-y-auto">
       <div className="flex flex-col gap-3 px-3 pb-3 pt-3 md:px-6">
-        {compact ? <section className="grid gap-3" aria-label="Spielaufstellung">
+        {compact ? <section className="grid gap-3" aria-label="Line-up">
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="min-h-11 rounded border border-line px-2 text-sm" onClick={() => setSettingsOpen(true)}>Einstellungen</button>
+            <button type="button" className="min-h-11 rounded border border-line px-2 text-sm" onClick={() => setSettingsOpen(true)}>Settings</button>
             {mode === 'doubles' && <button type="button" className="min-h-11 rounded border border-line px-2 text-sm"
-              disabled={!complete || balance.isPending} onClick={onBalance}>Teams ausgleichen</button>}
+              disabled={!complete || balance.isPending} onClick={onBalance}>Balance teams</button>}
             <button type="button" className="grid h-11 w-11 place-items-center rounded border border-line text-pitch disabled:opacity-50"
-              aria-label="Aufstellung vorlesen" disabled={!complete} onClick={onSpeak}><SpeakerIcon /></button>
+              aria-label="Read line-up aloud" disabled={!complete} onClick={onSpeak}><SpeakerIcon /></button>
           </div>
           <div className="grid grid-cols-2 gap-2">
             {([1, 2] as const).map((team) => <section key={team} className="min-w-0 rounded-xl border border-line p-2">
@@ -467,11 +474,11 @@ export default function MatchBuilderPage() {
               <button type="button" className="mt-2 min-h-11 w-full rounded border border-line text-sm aria-pressed:bg-pitch aria-pressed:text-white"
                 aria-pressed={loserTeam === (3 - team)}
                 onClick={() => { setLoserTeam(team === 1 ? 2 : 1); setLoserScore(null); }}>
-                Team {team} gewinnt
+                Team {team} wins
               </button>
             </section>)}
           </div>
-          <label className="text-sm">Tore der Verliererseite
+          <label className="text-sm">Goals scored by the losing team
             <input type="number" inputMode="numeric" min={0} max={effectiveGoalsToWin - 1}
               className="ml-2 w-20 rounded border border-line bg-surface p-2"
               disabled={loserTeam === null} value={loserScore ?? ''}
@@ -481,11 +488,11 @@ export default function MatchBuilderPage() {
                   value < effectiveGoalsToWin ? value : null);
               }} />
           </label>
-          {!complete || !isSet ? <p className="text-sm text-ink2">Aufstellung, Sieger und Endstand auswählen. Das Siegerteam erhält {effectiveGoalsToWin} Tore.</p>
+          {!complete || !isSet ? <p className="text-sm text-ink2">Select the players, winning team and final score. The winning team gets {effectiveGoalsToWin} goals.</p>
             : <p className="text-sm">{team1Score} : {team2Score}
               {loserTeam !== null && loserScore !== null && preview.data && ` · Elo ${Math.round(lookupTeamDelta(loserTeam, loserScore, 1) ?? 0)} / ${Math.round(lookupTeamDelta(loserTeam, loserScore, 2) ?? 0)}`}</p>}
           <button type="button" className="min-h-11 rounded-lg bg-pitch text-white disabled:opacity-50"
-            disabled={!complete || !isSet || commit.isPending} onClick={commitMatch}>Speichern</button>
+            disabled={!complete || !isSet || commit.isPending} onClick={commitMatch}>Save</button>
         </section> :
         <Pitch
           mode={mode}
@@ -520,6 +527,7 @@ export default function MatchBuilderPage() {
           onCommit={commitMatch}
         />}
 
+        {speechStatus && <p role="status">{speechStatus}</p>}
         {commit.isError && (
           <p className="text-sm text-red-600">{(commit.error as Error).message}</p>
         )}
@@ -531,7 +539,7 @@ export default function MatchBuilderPage() {
       >
         <span className="flex items-center gap-2">
           <HistoryIcon />
-          <span>Verlauf {sessionMatchCount > 0 && `• ${sessionMatchCount}`}</span>
+          <span>History {sessionMatchCount > 0 && `• ${sessionMatchCount}`}</span>
         </span>
         <span aria-hidden className="text-ink2">›</span>
       </button>
@@ -546,7 +554,7 @@ export default function MatchBuilderPage() {
       <Modal
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
-        title="Diese Sitzung"
+        title="This session"
       >
         <div className="-mx-1 max-h-[70vh] overflow-y-auto">
           <SessionHistory usersById={usersById} />
@@ -701,8 +709,8 @@ function Pitch({
                   ? 'bg-pitch text-white ring-2 ring-pitch'
                   : 'bg-surface text-ink2 ring-1 ring-line opacity-60'
               }`}
-              aria-label="Speichern"
-              title="Speichern"
+              aria-label="Save"
+              title="Save"
             >
               <span className="text-xl font-bold tabular-nums md:text-2xl">
                 {complete && isSet ? `${team1Score} : ${team2Score}` : '— : —'}
@@ -718,8 +726,8 @@ function Pitch({
               onClick={onSpeak}
               disabled={!canSpeak}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-surface text-pitch shadow ring-1 ring-line disabled:cursor-not-allowed disabled:text-ink2 disabled:opacity-60 md:h-12 md:w-12"
-              aria-label="Aufstellung vorlesen"
-              title="Aufstellung vorlesen"
+              aria-label="Read line-up aloud"
+              title="Read line-up aloud"
             >
               <SpeakerIcon />
             </button>
@@ -727,8 +735,8 @@ function Pitch({
             <button
               onClick={onOpenSettings}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-surface text-pitch shadow ring-1 ring-line md:h-12 md:w-12"
-              aria-label="Einstellungen"
-              title="Einstellungen"
+              aria-label="Settings"
+              title="Settings"
             >
               <SettingsIcon />
             </button>
@@ -840,7 +848,7 @@ function BallIcon() {
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 24 24"
       className="h-4 w-4"
-      aria-label="Anstoß"
+      aria-label="Kick-off"
     >
       <circle cx="12" cy="12" r="9" fill="#ffffff" stroke="#1a1a1a" strokeWidth="1.3" />
       <polygon
@@ -998,7 +1006,7 @@ function ScoreColumn({
         const delta = active ? lookupTeamDelta(loserTeam, loserScore, team) : undefined;
         return (
           <div
-            aria-label={`${goalsToWin} Tore`}
+            aria-label={`${goalsToWin} goals`}
             className={`relative flex flex-1 items-center justify-center rounded-lg text-lg font-bold tabular-nums shadow-sm ${
               active
                 ? 'bg-pitch text-white ring-2 ring-pitch'
@@ -1053,8 +1061,8 @@ function BalanceButton({
       className={`relative flex h-12 w-12 items-center justify-center rounded-full shadow-lg ring-2 disabled:cursor-not-allowed md:h-16 md:w-16 ${balanceBg} transition-transform duration-200 ${
         pressing ? 'scale-125' : ''
       }`}
-      aria-label="Teams ausgleichen"
-      title="Teams ausgleichen (lang drücken für alle)"
+      aria-label="Balance teams"
+      title="Balance teams (press and hold for all line-ups)"
       onPointerDown={() => {
         if (!canBalance || isBalancing) return;
         didLongPressRef.current = false;
@@ -1132,7 +1140,7 @@ function AllLineupsModal({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Alle Aufstellungen">
+    <Modal open={open} onClose={onClose} title="All line-ups">
       <ul className="-mx-1 max-h-[70vh] space-y-1 overflow-y-auto">
         {lineups.map((lu, i) => {
           const r1 = teamRatingForLineup(lu, 1);
@@ -1259,7 +1267,7 @@ function Roster({
     >
       {armed && (
         <div className="mx-auto mb-2 max-w-5xl rounded-md bg-accent/10 px-2 py-1 text-center text-[11px] font-semibold text-accent ring-1 ring-accent/40">
-          Spieler antippen → {SLOT_HINT[armed]}
+          Tap a player → {SLOT_HINT[armed]}
         </div>
       )}
 
@@ -1282,7 +1290,7 @@ function Roster({
             onClick={() => setPage(Math.max(0, safePage - 1))}
             disabled={safePage === 0}
             className="rounded px-2 py-1 ring-1 ring-line disabled:opacity-40"
-            aria-label="Vorherige Seite"
+            aria-label="Previous page"
           >
             ‹
           </button>
@@ -1294,7 +1302,7 @@ function Roster({
             onClick={() => setPage(Math.min(totalPages - 1, safePage + 1))}
             disabled={safePage === totalPages - 1}
             className="rounded px-2 py-1 ring-1 ring-line disabled:opacity-40"
-            aria-label="Nächste Seite"
+            aria-label="Next page"
           >
             ›
           </button>
@@ -1308,7 +1316,7 @@ function Roster({
           }`}
         >
           <div className="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-white shadow">
-            Loslassen, um zu entfernen
+            Release to remove
           </div>
         </div>
       )}

@@ -32,7 +32,7 @@ export default function Modal({ open, onClose, title, children }: {
     >
       <div className="sticky top-0 z-10 flex items-center justify-between bg-surface px-5 pt-3">
         <h2 className="text-lg font-semibold">{title}</h2>
-        <button type="button" onClick={onClose} aria-label="Schließen" className="h-11 w-11 rounded-lg text-2xl">×</button>
+        <button type="button" onClick={onClose} aria-label="Close" className="h-11 w-11 rounded-lg text-2xl">×</button>
       </div>
       <div className="p-5 pt-2">{children}</div>
     </dialog>

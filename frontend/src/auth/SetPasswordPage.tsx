@@ -16,7 +16,7 @@ export default function SetPasswordPage() {
     e.preventDefault();
     setError(null);
     if (password.length < 8) {
-      setError('Passwort muss mindestens 8 Zeichen lang sein');
+      setError('Password must be at least 8 characters long');
       return;
     }
     setPw.mutate(
@@ -26,15 +26,15 @@ export default function SetPasswordPage() {
   }
 
   if (!token) {
-    return <div className="p-6 text-center text-ink2">Kein Token.</div>;
+    return <div className="p-6 text-center text-ink2">The setup link is missing its token.</div>;
   }
 
   if (setPw.isSuccess) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 px-4 text-center">
-        <p className="text-lg">Passwort gespeichert.</p>
+        <p className="text-lg">Password saved.</p>
         <Link to="/login" className="rounded-lg bg-pitch px-4 py-2 font-semibold text-white">
-          Zur Anmeldung
+          Back to sign-in
         </Link>
       </div>
     );
@@ -46,14 +46,14 @@ export default function SetPasswordPage() {
         onSubmit={onSubmit}
         className="w-full max-w-xs space-y-4 rounded-2xl bg-surface p-6 shadow-lg ring-1 ring-line"
       >
-        <h1 className="text-center text-xl font-bold text-pitch">Passwort festlegen</h1>
+        <h1 className="text-center text-xl font-bold text-pitch">Set your password</h1>
 
         {lookup.isLoading && (
-          <p className="text-center text-sm text-ink2">Lädt …</p>
+          <p className="text-center text-sm text-ink2">Loading …</p>
         )}
         {lookup.isError && (
           <p className="text-center text-sm text-red-600">
-            Dieser Link ist ungültig oder abgelaufen.
+            This link is invalid or has expired.
           </p>
         )}
         {lookup.data && (
@@ -69,7 +69,7 @@ export default function SetPasswordPage() {
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="Neues Passwort"
+          placeholder="New password"
           className="w-full rounded-lg bg-paper px-3 py-2 text-ink outline-none ring-1 ring-line focus:ring-pitch"
           autoFocus
           autoComplete="new-password"
@@ -81,7 +81,7 @@ export default function SetPasswordPage() {
           disabled={setPw.isPending || !lookup.data}
           className="w-full rounded-lg bg-pitch py-2 font-semibold text-white disabled:opacity-50"
         >
-          {setPw.isPending ? 'Speichert …' : 'Passwort speichern'}
+          {setPw.isPending ? 'Saving …' : 'Save password'}
         </button>
       </form>
     </div>

@@ -41,7 +41,7 @@ export default function LoginPage() {
           />
         </div>
         <div>
-          <label htmlFor="login-password" className="mb-1 block text-sm text-ink2">Passwort</label>
+          <label htmlFor="login-password" className="mb-1 block text-sm text-ink2">Password</label>
           <input
             id="login-password"
             type="password"
@@ -57,7 +57,7 @@ export default function LoginPage() {
           disabled={login.isPending}
           className="w-full rounded-lg bg-pitch py-2 font-semibold text-white disabled:opacity-50"
         >
-          {login.isPending ? 'Anmeldung …' : 'Anmelden'}
+          {login.isPending ? 'Signing in …' : 'Sign in'}
         </button>
       </form>
     </div>

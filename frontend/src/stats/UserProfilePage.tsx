@@ -24,9 +24,9 @@ const posColors = (): Record<Position, string> => ({
 });
 
 const POS_LABEL: Record<Position, string> = {
-  attacker: 'Sturm',
-  defender: 'Abwehr',
-  singles: 'Einzel',
+  attacker: 'Attacker',
+  defender: 'Defender',
+  singles: 'Singles',
 };
 
 export default function UserProfilePage() {
@@ -45,10 +45,10 @@ export default function UserProfilePage() {
   const chartData = useMergedHistory(stats.data?.history);
 
   if (stats.isLoading) {
-    return <div className="p-6 text-center text-ink2">Lädt …</div>;
+    return <div className="p-6 text-center text-ink2">Loading …</div>;
   }
   if (!stats.data) {
-    return <div className="p-6 text-center text-ink2">Benutzer nicht gefunden</div>;
+    return <div className="p-6 text-center text-ink2">User not found</div>;
   }
 
   const { user, totals, top_partners, top_opponents } = stats.data;
@@ -70,7 +70,7 @@ export default function UserProfilePage() {
               onClick={() => setEditOpen(true)}
               className="rounded-lg bg-surface px-3 py-1.5 text-sm text-ink ring-1 ring-line"
             >
-              Profil bearbeiten
+              Edit profile
             </button>
             <button
               type="button"
@@ -78,7 +78,7 @@ export default function UserProfilePage() {
               disabled={logout.isPending}
               className="rounded-lg bg-surface px-3 py-1.5 text-sm text-ink2 ring-1 ring-line disabled:opacity-50"
             >
-              Abmelden
+              Sign out
             </button>
           </div>
         )}
@@ -95,17 +95,17 @@ export default function UserProfilePage() {
       )}
 
       <div className="grid grid-cols-3 gap-2 p-3 text-center">
-        <RatingCard label="Sturm" rating={user.rating_attacker} totals={totals.attacker} />
-        <RatingCard label="Abwehr" rating={user.rating_defender} totals={totals.defender} />
-        <RatingCard label="Einzel" rating={user.rating_singles} totals={totals.singles} />
+        <RatingCard label="Attacker" rating={user.rating_attacker} totals={totals.attacker} />
+        <RatingCard label="Defender" rating={user.rating_defender} totals={totals.defender} />
+        <RatingCard label="Singles" rating={user.rating_singles} totals={totals.singles} />
       </div>
 
       <div className="px-3">
-        <div className="mb-2 text-xs uppercase tracking-wider text-ink2">Elo-Verlauf</div>
+        <div className="mb-2 text-xs uppercase tracking-wider text-ink2">Elo history</div>
         <div className="h-52 rounded-xl bg-surface ring-1 ring-line p-2">
           {chartData.length === 0 ? (
             <div className="flex h-full items-center justify-center text-sm text-ink2">
-              Noch keine Spiele
+              No games yet
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
@@ -170,13 +170,13 @@ export default function UserProfilePage() {
 
       {(top_partners.length > 0 || top_opponents.length > 0) && (
         <div className="grid grid-cols-2 gap-3 p-3">
-          <PeopleList title="Top Partner" items={top_partners} usersById={usersById} />
-          <PeopleList title="Top Gegner" items={top_opponents} usersById={usersById} />
+          <PeopleList title="Top partners" items={top_partners} usersById={usersById} />
+          <PeopleList title="Top opponents" items={top_opponents} usersById={usersById} />
         </div>
       )}
 
       <div className="px-3 pb-4">
-        <div className="mb-2 text-xs uppercase tracking-wider text-ink2">Letzte Spiele</div>
+        <div className="mb-2 text-xs uppercase tracking-wider text-ink2">Recent games</div>
         <div className="space-y-1">
           {matchesQ.data?.items.map((m) => {
             const me = m.players.find((p) => p.user_id === id);
@@ -206,7 +206,7 @@ export default function UserProfilePage() {
             );
           })}
           {(matchesQ.data?.items.length ?? 0) === 0 && (
-            <div className="text-center text-sm text-ink2">Noch keine Spiele</div>
+            <div className="text-center text-sm text-ink2">No games yet</div>
           )}
         </div>
       </div>

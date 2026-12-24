@@ -64,13 +64,13 @@ export default function AdminUsersPage() {
 
       {/* User list header */}
       <div className="flex items-center justify-between gap-2 border-b border-line bg-paper px-3 py-2">
-        <span className="text-sm text-ink2">{usersQ.data?.length ?? 0} Benutzer</span>
+        <span className="text-sm text-ink2">{usersQ.data?.length ?? 0} Users</span>
         {canManage && (
           <button
             onClick={() => setCreateOpen(true)}
             className="rounded-lg bg-pitch px-3 py-1.5 text-sm font-semibold text-white"
           >
-            + Neuer Benutzer
+            + New user
           </button>
         )}
       </div>
@@ -105,9 +105,9 @@ export default function AdminUsersPage() {
         />
       )}
 
-      <Modal open={link !== null} onClose={() => setLink(null)} title="Passwort-Link">
+      <Modal open={link !== null} onClose={() => setLink(null)} title="Password setup link">
         <p className="mb-2 text-sm text-ink2">
-          Diesen einmaligen Link teilen. Gültig 72 Stunden.
+          Share this single-use link with the account holder.
         </p>
         <textarea
           readOnly
@@ -140,7 +140,7 @@ function UserRow({
 
   function onDelete(e: React.MouseEvent) {
     e.stopPropagation();
-    if (!confirm(`${user.name} löschen? Vergangene Spiele bleiben erhalten.`)) return;
+    if (!confirm(`Remove ${user.name}? Their past games will be kept.`)) return;
     del.mutate(user.id);
   }
 
@@ -186,8 +186,8 @@ function UserRow({
             onEdit();
           }}
           className="rounded-md bg-paper p-1.5 text-ink ring-1 ring-line"
-          aria-label="Bearbeiten"
-          title="Bearbeiten"
+          aria-label="Edit"
+          title="Edit"
         >
           <PencilIcon />
         </button>
@@ -199,7 +199,7 @@ function UserRow({
             disabled={link.isPending}
             className="rounded-md bg-paper px-2 py-1 text-xs text-ink ring-1 ring-line disabled:opacity-50"
           >
-            {link.isPending ? '…' : user.has_password ? 'Zurücks.' : 'Link'}
+            {link.isPending ? '…' : user.has_password ? 'Reset' : 'Link'}
           </button>
           <button
             onClick={onDelete}
@@ -283,7 +283,7 @@ function CreateUserModal({
         reset();
         onClose();
       }}
-      title="Neuer Benutzer"
+      title="New user"
     >
       <form onSubmit={submit} className="space-y-3">
         <Field label="Name">
@@ -295,7 +295,7 @@ function CreateUserModal({
             required
           />
         </Field>
-        <Field label="Passwort (optional — leer = Gast)">
+        <Field label="Password (optional; leave blank for a guest)">
           <input
             type="password"
             value={password}
@@ -304,7 +304,7 @@ function CreateUserModal({
             autoComplete="new-password"
           />
         </Field>
-        <Field label="Rolle">
+        <Field label="Role">
           <div className="flex rounded-lg bg-paper p-0.5 ring-1 ring-line">
             <button
               type="button"
@@ -313,7 +313,7 @@ function CreateUserModal({
                 role === 'user' ? 'bg-pitch text-white font-semibold' : 'text-ink2'
               }`}
             >
-              Benutzer
+              Users
             </button>
             <button
               type="button"
@@ -343,7 +343,7 @@ function CreateUserModal({
           disabled={create.isPending}
           className="w-full rounded-lg bg-pitch py-2 font-semibold text-white disabled:opacity-50"
         >
-          {create.isPending ? 'Erstellt …' : 'Erstellen'}
+          {create.isPending ? 'Creating …' : 'Create'}
         </button>
       </form>
       <style>{`
@@ -441,7 +441,7 @@ function OrgBar({
           type="button"
           onClick={startEditing}
           className="rounded-lg bg-surface px-2 py-1.5 text-xs text-ink ring-1 ring-line"
-          title="Umbenennen"
+          title="Rename"
         >
           ✎
         </button>
@@ -449,7 +449,7 @@ function OrgBar({
           type="button"
           onClick={() => { setAdding(!adding); setEditing(false); }}
           className="rounded-lg bg-pitch px-2 py-1.5 text-xs font-semibold text-white"
-          title="Neue Organisation"
+          title="New organisation"
         >
           +
         </button>
@@ -457,14 +457,14 @@ function OrgBar({
           <button
             type="button"
             onClick={() => {
-              if (!confirm('Organisation löschen?')) return;
+              if (!confirm('Delete this organisation?')) return;
               deleteOrg.mutate(currentOrgId, {
                 onSuccess: () => onSwitch(null),
               });
             }}
             disabled={deleteOrg.isPending}
             className="rounded-lg bg-surface px-2 py-1.5 text-xs text-accent ring-1 ring-line disabled:opacity-50"
-            title="Löschen"
+            title="Delete"
           >
             ✕
           </button>
@@ -475,7 +475,7 @@ function OrgBar({
           <input
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="Name der neuen Organisation"
+            placeholder="New organisation name"
             required
             className="flex-1 rounded-lg bg-surface px-2 py-1.5 text-sm outline-none ring-1 ring-line focus:ring-pitch"
           />
@@ -484,7 +484,7 @@ function OrgBar({
             disabled={createOrg.isPending}
             className="rounded-lg bg-pitch px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >
-            {createOrg.isPending ? '…' : 'Erstellen'}
+            {createOrg.isPending ? '…' : 'Create'}
           </button>
         </form>
       )}
@@ -501,14 +501,14 @@ function OrgBar({
             disabled={updateOrg.isPending || editName.trim() === currentOrg?.name}
             className="rounded-lg bg-pitch px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >
-            {updateOrg.isPending ? '…' : 'Speichern'}
+            {updateOrg.isPending ? '…' : 'Save'}
           </button>
           <button
             type="button"
             onClick={() => setEditing(false)}
             className="rounded-lg bg-surface px-2 py-1.5 text-xs text-ink2 ring-1 ring-line"
           >
-            Abbrechen
+            Cancel
           </button>
         </form>
       )}
@@ -537,8 +537,8 @@ function ShareButtons({ link, onClose }: { link: string | null; onClose: () => v
     if (!link) return;
     try {
       await navigator.share({
-        title: 'Kicker — Passwort festlegen',
-        text: 'Passwort für Kicker festlegen:',
+        title: 'Kicker — Set your password',
+        text: 'Set your Kicker password:',
         url: link,
       });
     } catch {
@@ -553,7 +553,7 @@ function ShareButtons({ link, onClose }: { link: string | null; onClose: () => v
           onClick={onShare}
           className="flex-1 rounded-lg bg-pitch py-2 font-semibold text-white"
         >
-          Teilen
+          Share
         </button>
       )}
       <button
@@ -564,12 +564,12 @@ function ShareButtons({ link, onClose }: { link: string | null; onClose: () => v
             : 'bg-pitch text-white'
         }`}
       >
-        {copied ? 'Kopiert ✓' : 'Kopieren'}
+        {copied ? 'Copied ✓' : 'Copy'}
       </button>
       <button
         onClick={onClose}
         className="rounded-lg bg-surface px-4 py-2 text-ink ring-1 ring-line"
-        aria-label="Schließen"
+        aria-label="Close"
       >
         ✕
       </button>

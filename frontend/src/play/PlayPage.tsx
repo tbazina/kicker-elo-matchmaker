@@ -37,9 +37,9 @@ interface EventDetails extends EventSummary {
 const panel = 'space-y-3 rounded-xl border border-line bg-paper p-4';
 const control = 'rounded-lg border border-line bg-surface px-3 py-2 text-sm min-w-0 max-w-full break-words disabled:opacity-50';
 const primary = 'rounded-lg bg-pitch px-3 py-2 text-sm font-medium text-white disabled:opacity-50';
-const roleNames = { attacker: 'Sturm', defender: 'Abwehr', singles: 'Spieler' };
+const roleNames = { attacker: 'Attacker', defender: 'Defender', singles: 'Player' };
 const states: Record<string, string> = {
-  draft: 'Bereit', running: 'Läuft', paused: 'Pausiert', closing: 'Restspiele', finished: 'Beendet',
+  draft: 'Ready', running: 'Running', paused: 'Paused', closing: 'Finishing active games', finished: 'Finished',
 };
 
 function usePlayMutation() {
@@ -90,9 +90,9 @@ function TableCard({ game, table, users, allowed, draftKey, held }: {
   return (
     <article className={panel}>
       <h3 className="font-semibold">{table}</h3>
-      {!game ? <p className="text-sm text-ink2">{held ? 'Wartet auf einen weiteren Tisch' : 'Frei'}</p> : (
+      {!game ? <p className="text-sm text-ink2">{held ? 'Waiting for another table' : 'Free'}</p> : (
         <>
-          <p className="text-sm text-ink2">Bis {game.goals} Tore</p>
+          <p className="text-sm text-ink2">First to {game.goals} goals</p>
           <form onSubmit={(e) => {
             e.preventDefault();
             if (valid) action.mutate({ method: 'post', path: `/api/play/assignments/${game.id}/result`,
@@ -112,28 +112,28 @@ function TableCard({ game, table, users, allowed, draftKey, held }: {
                   {allowed && game.mode === 'doubles' && <label className="block text-xs">
                     <input type="checkbox" checked={swaps.includes(team)} onChange={(e) =>
                       updateDraft({ scores, swaps: e.target.checked ? [...swaps, team] : swaps.filter((t) => t !== team) })} />
-                    {' '}Positionen tauschen
+                    {' '}Swap positions
                   </label>}
-                  {allowed && <input aria-label={`Tore Team ${team}`} type="number" inputMode="numeric"
+                  {allowed && <input aria-label={`Team ${team} goals`} type="number" inputMode="numeric"
                     min={0} max={game.goals} required value={scores[team - 1]} className={`${control} w-full`}
                     onChange={(e) => updateDraft({ swaps, scores: team === 1 ? [e.target.value, scores[1]] : [scores[0], e.target.value] })} />}
                 </fieldset>
               ))}
             </div>
             {allowed && <div className="mt-3 flex flex-wrap gap-2">
-              <button className={primary} disabled={!valid || action.isPending}>Ergebnis speichern</button>
+              <button className={primary} disabled={!valid || action.isPending}>Save result</button>
               <button type="button" className={control} disabled={action.isPending}
                 onClick={() => setConfirmCancel(true)}>
-                Spiel abbrechen
+                Cancel game
               </button>
             </div>}
           </form>
-          {!valid && <p className="mt-2 text-sm text-ink2">Beide Ergebnisse eingeben. Genau ein Team erreicht {game.goals} Tore.</p>}
-          <Modal open={confirmCancel} onClose={() => setConfirmCancel(false)} title="Spiel abbrechen?">
-            <p>Es wird kein Ergebnis gespeichert. Die nächste Auslosung kann sofort beginnen.</p>
+          {!valid && <p className="mt-2 text-sm text-ink2">Enter both scores. Exactly one team must reach {game.goals} goals.</p>}
+          <Modal open={confirmCancel} onClose={() => setConfirmCancel(false)} title="Cancel game?">
+            <p>The game will remain unscored. The next draw may start immediately.</p>
             <button type="button" className={control} disabled={action.isPending}
               onClick={() => action.mutate({ method: 'post', path: `/api/play/assignments/${game.id}/cancel` },
-                { onSuccess: () => { forgetDraft(); setConfirmCancel(false); } })}>Abbruch bestätigen</button>
+                { onSuccess: () => { forgetDraft(); setConfirmCancel(false); } })}>Confirm cancellation</button>
             {action.error && <p role="alert">{action.error.message}</p>}
           </Modal>
           {action.error && <p role="alert" className="text-sm text-red-600">{action.error.message}</p>}
@@ -173,9 +173,9 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
     } catch {}
   }, [scope, board.data, board.error]);
   if (board.error && !board.data) return <p role="alert" className="p-4">
-    Tischstatus konnte nicht geladen werden. <button onClick={() => board.refetch()}>Erneut versuchen</button>
+    Could not load the table status. <button onClick={() => board.refetch()}>Try again</button>
   </p>;
-  if (!board.data) return <p className="p-4">Lädt …</p>;
+  if (!board.data) return <p className="p-4">Loading …</p>;
   const { events, assignments, office: queue, queue: checkedIn } = board.data;
   const detail = event.data;
   const send = (method: 'post' | 'put', path: string, body?: unknown) =>
@@ -189,29 +189,29 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
   const controls = detail?.state === 'draft' ? ['start', 'close']
     : detail?.state === 'paused' ? ['resume', 'close']
       : detail?.state === 'running' ? ['pause', 'close'] : [];
-  const labels: Record<string, string> = { start: 'Starten', close: 'Auslosung beenden', resume: 'Fortsetzen', pause: 'Pausieren' };
+  const labels: Record<string, string> = { start: 'Start', close: 'End the draw', resume: 'Resume', pause: 'Pause' };
 
   return <div className="h-full overflow-auto">
     <div className="mx-auto max-w-5xl space-y-4 p-4">
-      <h1 className="text-xl font-semibold">{office ? 'Warteliste' : 'Turniere'}</h1>
-      {board.error && <p role="alert">Verbindung unterbrochen. Der Tischstatus kann veraltet sein. <button onClick={() => board.refetch()}>Erneut versuchen</button></p>}
+      <h1 className="text-xl font-semibold">{office ? 'Queue' : 'Tournaments'}</h1>
+      {board.error && <p role="alert">Connection interrupted. The table status may be out of date. <button onClick={() => board.refetch()}>Try again</button></p>}
       {action.error && <p role="alert" className="text-red-600">{action.error.message}</p>}
       {office ? <>
         {board.data.regroup_hold?.table_name === queue.table || assignments.some((game) => game.table_name === queue.table && game.tournament_id !== null)
-          ? <p className={panel}>Der Tisch ist durch ein Turnierspiel belegt.</p>
+          ? <p className={panel}>The table is reserved for the tournament.</p>
           : <TableCard key={gameKey(officeGame) ?? 'free'} draftKey={gameKey(officeGame)} table={queue.table} game={officeGame} users={users} allowed />}
         <section className={panel}>
           <div className="flex flex-wrap gap-2">
-            <select aria-label="Spielmodus" className={control} value={queue.mode} disabled={action.isPending}
+            <select aria-label="Game mode" className={control} value={queue.mode} disabled={action.isPending}
               onChange={(e) => send('put', '/office', { enabled: queue.enabled, mode: e.target.value })}>
               <option value="doubles">2v2</option><option value="singles">1v1</option>
             </select>
             <button type="button" className={primary} disabled={action.isPending}
               onClick={() => send('put', '/office', { enabled: !queue.enabled, mode: queue.mode })}>
-              {queue.enabled ? 'Warteliste pausieren' : 'Warteliste starten'}
+              {queue.enabled ? 'Pause queue' : 'Start queue'}
             </button>
           </div>
-          <h2 className="font-semibold">Wartende</h2>
+          <h2 className="font-semibold">Waiting players</h2>
           <ol className="list-decimal space-y-1 pl-5 text-sm">
             {checkedIn.filter((id) => !playing.has(id)).map((id) => <li key={id}>{users[id]?.name ?? id}</li>)}
           </ol>
@@ -219,12 +219,12 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
             {people.map((p) => <button key={p.id} className={control} disabled={action.isPending}
               aria-pressed={checkedIn.includes(p.id)}
               onClick={() => send('put', `/office/players/${p.id}?present=${!checkedIn.includes(p.id)}`)}>
-              {checkedIn.includes(p.id) ? '✓ ' : '+ '}{p.name}{playing.has(p.id) ? ' · Spielt' : ''}
+              {checkedIn.includes(p.id) ? '✓ ' : '+ '}{p.name}{playing.has(p.id) ? ' · Playing' : ''}
             </button>)}
           </div>
         </section>
       </> : <>
-        {events.length > 0 && <select aria-label="Turnier" className={control} value={currentId}
+        {events.length > 0 && <select aria-label="Tournament" className={control} value={currentId}
           onChange={(e) => setEventId(Number(e.target.value))}>
           {events.map((item) => <option value={item.id} key={item.id}>{item.name} · {states[item.state]}</option>)}
         </select>}
@@ -237,43 +237,43 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
             dispatch_mode: fields.get('regroup') ? 'regroup' : 'immediate',
           } }, { onSuccess: (data) => { setEventId((data as { id: number }).id); setSelected([]); } });
         }}>
-          <h2 className="font-semibold">Turnier anlegen</h2>
+          <h2 className="font-semibold">Create tournament</h2>
           <div className="grid gap-2 sm:grid-cols-2">
             <label>Name <input className={`${control} w-full`} name="name" required maxLength={128} /></label>
-            <label>Tische (mit Komma trennen) <input className={`${control} w-full`} name="tables" required defaultValue="Table 1, Table 2" /></label>
-            <label>Tore zum Sieg <input className={`${control} w-full`} name="goals" type="number" min={1} max={99} defaultValue={5} required /></label>
-            <label>Spiele pro Person <input className={`${control} w-full`} name="target" type="number" min={1} max={99} defaultValue={5} required /></label>
+            <label>Tables (comma-separated) <input className={`${control} w-full`} name="tables" required defaultValue="Table 1, Table 2" /></label>
+            <label>Goals to win <input className={`${control} w-full`} name="goals" type="number" min={1} max={99} defaultValue={5} required /></label>
+            <label>Games per player <input className={`${control} w-full`} name="target" type="number" min={1} max={99} defaultValue={5} required /></label>
           </div>
-          <label className="block"><input type="checkbox" name="regroup" /> Auf einen weiteren Tisch warten, wenn sonst dieselben vier Personen spielen würden</label>
+          <label className="block"><input type="checkbox" name="regroup" /> Wait for another table when the same four players would play again</label>
           <fieldset>
-            <legend>Teilnehmende ({selected.length})</legend>
+            <legend>Participants ({selected.length})</legend>
             <div className="flex flex-wrap gap-2">
               {people.map((p) => <label key={p.id} className={control}><input type="checkbox"
                 checked={selected.includes(p.id)} onChange={(e) => setSelected(e.target.checked
                   ? [...selected, p.id] : selected.filter((id) => id !== p.id))} /> {p.name}</label>)}
             </div>
           </fieldset>
-          <button className={primary} disabled={selected.length < 4 || action.isPending}>Anlegen</button>
+          <button className={primary} disabled={selected.length < 4 || action.isPending}>Create</button>
         </form>}
-        {!events.length && !canManage && <p>Es gibt noch kein Turnier. <a href="/office">Zur Warteliste</a></p>}
+        {!events.length && !canManage && <p>There are no tournaments yet. <a href="/office">Go to the queue</a></p>}
         {event.error && <p role="alert">{event.error.message}</p>}
         {detail && <>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="mr-auto text-lg font-medium">{detail.name} · {states[detail.state]}</h2>
-            <a className={control} href={`/stats/games?event_id=${detail.id}`}>Ergebnisse</a>
+            <a className={control} href={`/stats/games?event_id=${detail.id}`}>Results</a>
             {canManage && controls.map((type) => <button key={type} className={control} disabled={action.isPending}
               onClick={() => type === 'close' ? setConfirmClose(true) : send('post', `/events/${detail.id}/${type}`)}>{labels[type]}</button>)}
           </div>
-          <Modal open={confirmClose} onClose={() => setConfirmClose(false)} title="Auslosung beenden?">
-            <p>Es werden keine neuen Spiele ausgelost. Laufende Spiele können noch gewertet werden.</p>
+          <Modal open={confirmClose} onClose={() => setConfirmClose(false)} title="End the draw?">
+            <p>Games already in progress can still be scored. The draw will stop.</p>
             <button type="button" className={control} disabled={action.isPending}
               onClick={() => action.mutate({ method: 'post', path: `/api/play/events/${detail.id}/close` },
-                { onSuccess: () => setConfirmClose(false) })}>Auslosung endgültig beenden</button>
+                { onSuccess: () => setConfirmClose(false) })}>Confirm ending the draw</button>
             {action.error && <p role="alert">{action.error.message}</p>}
           </Modal>
-          {detail.regroup_hold && <div className={panel}>Auslosung wartet auf einen weiteren Tisch. {canManage &&
+          {detail.regroup_hold && <div className={panel}>The draw is waiting for another table. {canManage &&
             <button className={control} disabled={action.isPending}
-              onClick={() => send('post', `/events/${detail.id}/draw-now`)}>Jetzt auslosen</button>}</div>}
+              onClick={() => send('post', `/events/${detail.id}/draw-now`)}>Draw now</button>}</div>}
           {detail.state !== 'finished' && <div className="grid gap-3 sm:grid-cols-2">
             {detail.tables.map((table) => {
               const game = eventGames.find((a) => a.table_name === table);
@@ -281,25 +281,25 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
             })}
           </div>}
           {detail.state !== 'finished' && <section className={panel}>
-            <h3 className="font-semibold">Teilnehmende</h3>
+            <h3 className="font-semibold">Participants</h3>
             <ul className="space-y-2">
               {detail.entrants.map((p) => {
                 const games = detail.standings.find((row) => row.user_id === p.user_id)?.games ?? 0;
                 return <li key={p.user_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <span>{users[p.user_id]?.name ?? p.user_id} · {games}/{detail.target} · {p.withdrawn ? 'Abgemeldet'
-                    : activeIds.has(p.user_id) ? 'Spielt' : games >= detail.target ? 'Fertig' : 'Wartet'}</span>
+                  <span>{users[p.user_id]?.name ?? p.user_id} · {games}/{detail.target} · {p.withdrawn ? 'Withdrawn'
+                    : activeIds.has(p.user_id) ? 'Playing' : games >= detail.target ? 'Done' : 'Waiting'}</span>
                   {canManage && detail.state !== 'closing' && <button className={control} disabled={action.isPending}
                     onClick={() => send('put', `/events/${detail.id}/players/${p.user_id}?withdrawn=${!p.withdrawn}`)}>
-                    {p.withdrawn ? 'Anmelden' : 'Abmelden'}
+                    {p.withdrawn ? 'Sign in' : 'Withdraw'}
                   </button>}
                 </li>;
               })}
             </ul>
           </section>}
           <section className={panel}>
-            <h3 className="font-semibold">Rangliste</h3>
+            <h3 className="font-semibold">Leaderboard</h3>
             <table className="w-full text-left text-sm">
-              <thead><tr><th>Platz</th><th>Spieler</th><th>Siege</th><th>Spiele</th><th>Tore ±</th></tr></thead>
+              <thead><tr><th>Rank</th><th>Player</th><th>Wins</th><th>Games</th><th>Goal difference</th></tr></thead>
               <tbody>{detail.standings.map((row) => <tr className="border-t border-line" key={row.user_id}>
                 <td>{row.rank}</td><td>{users[row.user_id]?.name ?? row.user_id}</td>
                 <td>{row.wins}</td><td>{row.games}</td><td>{row.goal_difference}</td>

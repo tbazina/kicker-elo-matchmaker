@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { Match } from '../api/types';
 import Modal from '../components/Modal';
 
@@ -16,7 +16,7 @@ export default function ResultTools({ correction, close }: { correction?: Match;
   const [preview, setPreview] = useState<{ name: string; content: unknown; report: ImportPreview }>();
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState('');
-  const sayError = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
+  const sayError = (reason: unknown) => setError(reason instanceof ApiError ? reason.message : 'Could not read the results file. Choose a valid JSON file and try again.');
   const refresh = () => Promise.all(['matches', 'users', 'leaderboard', 'user-stats', 'global-stats', 'play'].map((key) =>
     client.invalidateQueries({ queryKey: [key] })));
   const save = useMutation({
@@ -30,7 +30,7 @@ export default function ResultTools({ correction, close }: { correction?: Match;
         const result = await api.post<{ count: number; receipt: string }>(
           '/api/results/import', operation.content,
         );
-        setReceipt(`${result.count} Spiele importiert.`);
+        setReceipt(`${result.count} ${result.count === 1 ? 'game' : 'games'} imported.`);
         await refresh();
       } else {
         const data = await api.get('/api/results/export');
@@ -44,7 +44,7 @@ export default function ResultTools({ correction, close }: { correction?: Match;
     },
     onError: sayError,
   });
-  return <Modal open onClose={close} title={correction ? 'Ergebnis korrigieren' : 'Ergebnisse übertragen'}>
+  return <Modal open onClose={close} title={correction ? 'Correct result' : 'Transfer results'}>
     {correction ? <form className="space-y-3" onSubmit={(e) => {
       e.preventDefault();
       setError('');
@@ -54,17 +54,17 @@ export default function ResultTools({ correction, close }: { correction?: Match;
         team1_score: Number(data.get('score1')), team2_score: Number(data.get('score2')) });
     }}>
       <div className="grid grid-cols-2 gap-2">
-        <label>Tore Team 1 <input className={`${button} w-full`} name="score1" type="number" min={0} max={correction.goals_to_win}
+        <label>Team 1 goals <input className={`${button} w-full`} name="score1" type="number" min={0} max={correction.goals_to_win}
           defaultValue={correction.team1_score} required /></label>
-        <label>Tore Team 2 <input className={`${button} w-full`} name="score2" type="number" min={0} max={correction.goals_to_win}
+        <label>Team 2 goals <input className={`${button} w-full`} name="score2" type="number" min={0} max={correction.goals_to_win}
           defaultValue={correction.team2_score} required /></label>
       </div>
-      <label className="block">Grund <textarea className={`${button} w-full`} name="reason" required maxLength={500} /></label>
-      <label className="block text-sm"><input type="checkbox" name="void" /> Ergebnis annullieren</label>
-      <button className={button} disabled={save.isPending}>Speichern</button>
+      <label className="block">Reason <textarea className={`${button} w-full`} name="reason" required maxLength={500} /></label>
+      <label className="block text-sm"><input type="checkbox" name="void" /> Void result</label>
+      <button className={button} disabled={save.isPending}>Save</button>
     </form> : <div className="space-y-3">
-      <button className={button} onClick={() => { setError(''); transfer.mutate({ type: 'export' }); }} disabled={transfer.isPending}>JSON exportieren</button>
-      <label className="block">Ergebnisdatei <input type="file" accept=".json,application/json" className="w-full text-sm"
+      <button className={button} onClick={() => { setError(''); transfer.mutate({ type: 'export' }); }} disabled={transfer.isPending}>Export JSON</button>
+      <label className="block">Results file <input type="file" accept=".json,application/json" className="sr-only peer"
         disabled={transfer.isPending}
         onChange={async (e) => {
           const selected = e.target.files?.[0];
@@ -79,13 +79,13 @@ export default function ResultTools({ correction, close }: { correction?: Match;
           } catch (reason) {
             if (current === selection.current) sayError(reason);
           }
-        }} /></label>
+        }} /><span className="ml-2 cursor-pointer rounded border border-line px-2 py-1 peer-focus-visible:ring">Choose file</span></label>
       {preview && <div>
-        <p>{preview.name} · {preview.report.count} Spiele</p>
+        <p>{preview.name} · {preview.report.count} {preview.report.count === 1 ? 'game' : 'games'}</p>
         <ul className="max-h-40 overflow-auto text-sm">{preview.report.players.map((p) =>
-          <li key={p.name}>{p.name} · {p.user_id === null ? 'Neu' : 'Vorhanden'}</li>)}</ul>
+          <li key={p.name}>{p.name} · {p.user_id === null ? 'New' : 'Existing'}</li>)}</ul>
         <button className={button} disabled={transfer.isPending || !!receipt}
-          onClick={() => { setError(''); transfer.mutate({ type: 'import', content: preview.content }); }}>Importieren</button>
+          onClick={() => { setError(''); transfer.mutate({ type: 'import', content: preview.content }); }}>Import</button>
       </div>}
       {receipt && <p role="status">{receipt}</p>}
     </div>}

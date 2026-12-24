@@ -25,7 +25,7 @@ export default function EditUserDialog({
   actorRole: Role;
 }) {
   return (
-    <Modal open={open} onClose={onClose} title="Profil bearbeiten">
+    <Modal open={open} onClose={onClose} title="Edit profile">
       <div className="space-y-5">
         <AvatarSection user={user} />
         <NameSection user={user} canEdit={canManage} />
@@ -37,7 +37,7 @@ export default function EditUserDialog({
 }
 
 const ROLE_LABEL: Record<string, string> = {
-  user: 'Benutzer',
+  user: 'Users',
   moderator: 'Moderator',
   admin: 'Admin',
 };
@@ -53,14 +53,14 @@ function RoleSection({ user, actorRole }: { user: User; actorRole: string }) {
   function setRole(next: string) {
     if (next === user.role) return;
     if (isSelf && user.role === 'admin' && next !== 'admin') {
-      if (!confirm('Eigene Admin-Rechte wirklich entziehen?')) return;
+      if (!confirm('Remove your own administrator permissions?')) return;
     }
     update.mutate({ id: user.id, role: next as 'admin' | 'moderator' | 'user' });
   }
 
   return (
     <div>
-      <div className="mb-1 text-xs text-ink2">Rolle</div>
+      <div className="mb-1 text-xs text-ink2">Role</div>
       <div className="flex rounded-lg bg-paper p-0.5 ring-1 ring-line">
         {roles.map((r) => (
           <button
@@ -104,7 +104,7 @@ function AvatarSection({ user }: { user: User }) {
 
   return (
     <div>
-      <div className="mb-1 text-xs text-ink2">Profilbild</div>
+      <div className="mb-1 text-xs text-ink2">Profile picture</div>
       <div className="flex items-center gap-3">
         <Avatar user={user} size="lg" />
         <div className="flex flex-col gap-2">
@@ -114,7 +114,7 @@ function AvatarSection({ user }: { user: User }) {
             disabled={upload.isPending}
             className="rounded-lg bg-pitch px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
           >
-            {upload.isPending ? '…' : 'Hochladen'}
+            {upload.isPending ? '…' : 'Upload'}
           </button>
           {user.avatar_url && (
             <button
@@ -123,7 +123,7 @@ function AvatarSection({ user }: { user: User }) {
               disabled={remove.isPending}
               className="rounded-lg bg-surface px-3 py-1.5 text-sm text-ink2 ring-1 ring-line disabled:opacity-50"
             >
-              Entfernen
+              Remove
             </button>
           )}
         </div>
@@ -171,7 +171,7 @@ function NameSection({ user, canEdit }: { user: User; canEdit: boolean }) {
             disabled={update.isPending || name.trim() === user.name || !name.trim()}
             className="rounded-lg bg-pitch px-3 text-sm font-semibold text-white disabled:opacity-50"
           >
-            {update.isPending ? '…' : 'Speichern'}
+            {update.isPending ? '…' : 'Save'}
           </button>
         )}
       </div>
@@ -198,7 +198,7 @@ function PasswordSection({
     setError(null);
     setOk(false);
     if (next.length < 8) {
-      setError('Passwort muss mindestens 8 Zeichen lang sein');
+      setError('Password must be at least 8 characters long');
       return;
     }
     change.mutate(
@@ -220,13 +220,13 @@ function PasswordSection({
 
   return (
     <form onSubmit={onSubmit} className="space-y-2">
-      <div className="text-xs text-ink2">Passwort ändern</div>
+      <div className="text-xs text-ink2">Change password</div>
       {requireCurrent && (
         <input
           type="password"
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
-          placeholder="Aktuelles Passwort"
+          placeholder="Current password"
           autoComplete="current-password"
           className="w-full rounded-lg bg-paper px-3 py-2 text-ink outline-none ring-1 ring-line focus:ring-pitch"
         />
@@ -235,18 +235,18 @@ function PasswordSection({
         type="password"
         value={next}
         onChange={(e) => setNext(e.target.value)}
-        placeholder="Neues Passwort"
+        placeholder="New password"
         autoComplete="new-password"
         className="w-full rounded-lg bg-paper px-3 py-2 text-ink outline-none ring-1 ring-line focus:ring-pitch"
       />
       {error && <p className="text-xs text-red-600">{error}</p>}
-      {ok && <p className="text-xs text-pitch">Passwort gespeichert.</p>}
+      {ok && <p className="text-xs text-pitch">Password saved.</p>}
       <button
         type="submit"
         disabled={change.isPending || !next}
         className="w-full rounded-lg bg-pitch py-2 text-sm font-semibold text-white disabled:opacity-50"
       >
-        {change.isPending ? '…' : 'Passwort ändern'}
+        {change.isPending ? '…' : 'Change password'}
       </button>
     </form>
   );

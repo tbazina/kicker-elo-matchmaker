@@ -6,12 +6,12 @@ import Avatar from './Avatar';
 import type { SlotKey } from './store';
 
 const POSITION_LABEL: Record<SlotKey, string> = {
-  'team1.attacker': 'Sturm',
-  'team1.defender': 'Abwehr',
-  'team2.attacker': 'Sturm',
-  'team2.defender': 'Abwehr',
-  'team1.singles': 'Spieler',
-  'team2.singles': 'Spieler',
+  'team1.attacker': 'Attacker',
+  'team1.defender': 'Defender',
+  'team2.attacker': 'Attacker',
+  'team2.defender': 'Defender',
+  'team1.singles': 'Player',
+  'team2.singles': 'Player',
 };
 
 function activePosition(slot: SlotKey): 'attacker' | 'defender' | 'singles' {

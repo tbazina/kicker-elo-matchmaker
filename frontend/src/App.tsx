@@ -20,7 +20,7 @@ export default function App() {
 
   if (me.isLoading || config.isLoading) {
     return (
-      <div className="flex h-full items-center justify-center text-ink2">Lädt …</div>
+      <div className="flex h-full items-center justify-center text-ink2">Loading …</div>
     );
   }
 
@@ -40,9 +40,9 @@ export default function App() {
         <Route index element={<MatchBuilderPage />} />
         <Route path="office" element={user ? <PlayPage office /> : <Navigate to="/login" />} />
         <Route path="tournaments" element={user ? <PlayPage /> : <Navigate to="/login" />} />
-        <Route path="stats" element={<Suspense fallback={<p className="p-4">Lädt …</p>}><StatsPage /></Suspense>} />
+        <Route path="stats" element={<Suspense fallback={<p className="p-4">Loading …</p>}><StatsPage /></Suspense>} />
         <Route path="stats/games" element={<GamesListPage />} />
-        <Route path="stats/users/:userId" element={<Suspense fallback={<p className="p-4">Lädt …</p>}><UserProfilePage /></Suspense>} />
+        <Route path="stats/users/:userId" element={<Suspense fallback={<p className="p-4">Loading …</p>}><UserProfilePage /></Suspense>} />
         <Route path="admin/users" element={<AdminUsersPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

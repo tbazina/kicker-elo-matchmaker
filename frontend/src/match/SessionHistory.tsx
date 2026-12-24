@@ -48,7 +48,7 @@ export default function SessionHistory({
   if (sessionMatches.length === 0) {
     return (
       <p className="px-1 py-4 text-center text-sm text-ink2">
-        Hier erscheinen Spiele dieser Sitzung.
+        Games played this session appear here.
       </p>
     );
   }
@@ -91,7 +91,7 @@ function SessionTotals({
   return (
     <div className="rounded-xl bg-paper p-3 ring-1 ring-line">
       <div className="mb-2 text-xs uppercase tracking-wider text-ink2">
-        Veränderung dieser Sitzung
+        Rating changes this session
       </div>
       <ul className="divide-y divide-line">
         {rows.map(({ userId, totals: t }) => {
