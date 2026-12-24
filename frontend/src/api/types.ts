@@ -49,9 +49,27 @@ export interface Match {
   version: number;
 }
 
+export type PlayerDisplay = Record<number, { name: string; inactive: boolean }>;
+
+export interface ManualStatus {
+  blocked_by: 'office_game' | 'tournament_game' | 'tournament_hold' | 'queue_enabled' | null;
+  reserved_player_ids: number[];
+  held_player_ids: number[];
+}
+
+export interface ManualScore {
+  mode: Mode;
+  goals_to_win: number;
+  team1_score: number;
+  team2_score: number;
+  players: MatchPlayerInput[];
+  request_id: string;
+}
+
 export interface MatchList {
   items: Match[];
   total: number;
+  player_display: PlayerDisplay;
 }
 
 export interface MatchPlayerInput {

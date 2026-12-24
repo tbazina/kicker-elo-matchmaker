@@ -8,6 +8,8 @@ import type {
   LeaderboardMode,
   Match,
   MatchList,
+  ManualScore,
+  ManualStatus,
   MatchPlayerInput,
   Mode,
   Organization,
@@ -176,17 +178,18 @@ export const useMatches = (
   });
 };
 
+export const useManualStatus = (scope: string) =>
+  useQuery({
+    queryKey: ['manual-status', scope],
+    queryFn: () => api.get<ManualStatus>('/api/matches/manual-status'),
+    refetchInterval: 3000,
+    retry: false,
+  });
+
 export const useCreateMatch = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: {
-      mode: Mode;
-      goals_to_win: number;
-      team1_score: number;
-      team2_score: number;
-      players: MatchPlayerInput[];
-      request_id: string;
-    }) => api.post<Match>('/api/matches', vars),
+    mutationFn: (vars: ManualScore) => api.post<Match>('/api/matches', vars),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['matches'] });
       qc.invalidateQueries({ queryKey: ['users'] });

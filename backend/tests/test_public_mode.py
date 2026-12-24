@@ -106,3 +106,13 @@ def test_public_mode_off_still_requires_auth(client):
     # Sanity: with public_mode=False the existing behavior is unchanged.
     assert client.get("/api/users").status_code == 401
     assert client.post("/api/matches", json={}).status_code == 401
+
+
+def test_public_manual_status_matches_scoring_access(public_client, two_users):
+    response = public_client.get("/api/matches/manual-status")
+    assert response.status_code == 200
+    assert response.json() == {
+        "blocked_by": None,
+        "held_player_ids": [],
+        "reserved_player_ids": [],
+    }

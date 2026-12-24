@@ -35,7 +35,7 @@ interface EventDetails extends EventSummary {
   standings: { user_id: number; rank: number; wins: number; games: number; goal_difference: number }[];
 }
 
-const panel = 'space-y-3 rounded-xl border border-line bg-paper p-4';
+const panel = 'min-w-0 space-y-3 rounded-xl border border-line bg-paper p-4';
 const control = 'rounded-lg border border-line bg-surface px-3 py-2 text-sm min-w-0 max-w-full break-words disabled:opacity-50';
 const primary = 'rounded-lg bg-pitch px-3 py-2 text-sm font-medium text-white disabled:opacity-50';
 const roleNames = { attacker: 'Attacker', defender: 'Defender', singles: 'Player' };
@@ -49,7 +49,7 @@ function usePlayMutation() {
     mutationFn: ({ method, path, body }: { method: 'post' | 'put'; path: string; body?: unknown }) =>
       api[method](path, body),
     onSuccess: async () => {
-      await Promise.all(['play', 'matches', 'users', 'leaderboard', 'user-stats', 'global-stats'].map((key) =>
+      await Promise.all(['play', 'manual-status', 'matches', 'users', 'leaderboard', 'user-stats', 'global-stats'].map((key) =>
         client.invalidateQueries({ queryKey: [key] })));
     },
   });
@@ -67,7 +67,7 @@ function storedDraft(key?: string): ScoreDraft {
   return { scores: ['', ''], swaps: [] };
 }
 
-function TableCard({ game, table, names, retry, allowed, draftKey, held }: {
+function TableCard({ game, table, names, retry, allowed, draftKey, held, occupied }: {
   game?: Assignment;
   table: string;
   names: Record<number, string>;
@@ -75,6 +75,7 @@ function TableCard({ game, table, names, retry, allowed, draftKey, held }: {
   allowed: boolean;
   draftKey?: string;
   held?: boolean;
+  occupied?: boolean;
 }) {
   const [draft, setDraft] = useState(() => storedDraft(draftKey));
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -91,9 +92,9 @@ function TableCard({ game, table, names, retry, allowed, draftKey, held }: {
   const valid = game && scores.every((s) => s !== '' && Number.isInteger(Number(s)) && Number(s) >= 0)
     && Math.max(...scores.map(Number)) === game.goals && Number(scores[0]) !== Number(scores[1]);
   return (
-    <article className={panel}>
+    <article className={`${panel} [overflow-wrap:anywhere]`}>
       <h3 className="font-semibold">{table}</h3>
-      {!game ? <p className="text-sm text-ink2">{held ? 'Waiting for another table' : 'Free'}</p> : (
+      {!game ? <p className="text-sm text-ink2">{occupied ? 'Occupied by the office queue' : held ? 'Waiting for another table' : 'Free'}</p> : (
         <>
           <p className="text-sm text-ink2">First to {game.goals} goals</p>
           <form onSubmit={(e) => {
@@ -101,7 +102,7 @@ function TableCard({ game, table, names, retry, allowed, draftKey, held }: {
             if (allowed && lineupKnown && valid && !action.isPending) action.mutate({ method: 'post', path: `/api/play/assignments/${game.id}/result`,
               body: { team1_score: Number(scores[0]), team2_score: Number(scores[1]), swap_roles: swaps } }, { onSuccess: forgetDraft });
           }}>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3">
               {([1, 2] as const).map((team) => (
                 <fieldset key={team} className="min-w-0 space-y-2">
                   <legend className="font-medium">Team {team}</legend>
@@ -204,7 +205,7 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
   const labels: Record<string, string> = { start: 'Start', close: 'End the draw', resume: 'Resume', pause: 'Pause' };
 
   return <div className="h-full overflow-auto">
-    <div className="mx-auto max-w-5xl space-y-4 p-4">
+    <div className="mx-auto w-full max-w-5xl space-y-4 p-4 [overflow-wrap:anywhere]">
       <h1 className="text-xl font-semibold">{office ? 'Queue' : 'Tournaments'}</h1>
       {board.error && <p role="alert">Connection interrupted. The table status may be out of date. <button onClick={() => board.refetch()}>Try again</button></p>}
       {action.error && <p role="alert" className="text-red-600">{action.error.message}</p>}
@@ -274,7 +275,7 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
         {event.error && <p role="alert">{event.error.message}</p>}
         {detail && <>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="mr-auto text-lg font-medium">{detail.name} · {states[detail.state]}</h2>
+            <h2 className="mr-auto min-w-0 text-lg font-medium">{detail.name} · {states[detail.state]}</h2>
             <a className={control} href={`/stats/games?event_id=${detail.id}`}>Results</a>
             {canManage && controls.map((type) => <button key={type} className={control} disabled={action.isPending}
               onClick={() => type === 'close' ? setConfirmClose(true) : send('post', `/events/${detail.id}/${type}`)}>{labels[type]}</button>)}
@@ -289,10 +290,10 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
           {detail.regroup_hold && <div className={panel}>The draw is waiting for another table. {canManage &&
             <button className={control} disabled={action.isPending}
               onClick={() => send('post', `/events/${detail.id}/draw-now`)}>Draw now</button>}</div>}
-          {detail.state !== 'finished' && <div className="grid gap-3 sm:grid-cols-2">
+          {detail.state !== 'finished' && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {detail.tables.map((table) => {
               const game = eventGames.find((a) => a.table_name === table);
-              return <TableCard key={gameKey(game) ?? table} draftKey={gameKey(game)} held={detail.regroup_hold?.table_name === table} game={game} table={table} names={names} retry={retryBoard} allowed={canManage} />;
+              return <TableCard key={gameKey(game) ?? table} draftKey={gameKey(game)} held={board.data?.regroup_hold?.table_name === table} occupied={officeGame?.table_name === table} game={game} table={table} names={names} retry={retryBoard} allowed={canManage} />;
             })}
           </div>}
           {detail.state !== 'finished' && <section className={panel}>
@@ -314,8 +315,8 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
           </section>}
           <section className={panel}>
             <h3 className="font-semibold">Leaderboard</h3>
-            <table className="w-full text-left text-sm">
-              <thead><tr><th>Rank</th><th>Player</th><th>Wins</th><th>Games</th><th>Goal difference</th></tr></thead>
+            <table className="w-full table-fixed text-left text-sm [&_td]:px-0.5 [&_th]:px-0.5">
+              <thead><tr><th className="w-10">Rank</th><th className="w-2/5">Player</th><th>Wins</th><th>Games</th><th>Goal difference</th></tr></thead>
               <tbody>{detail.standings.map((row) => <tr className="border-t border-line" key={row.user_id}>
                 <td>{row.rank}</td><td>{playerName(row.user_id)}</td>
                 <td>{row.wins}</td><td>{row.games}</td><td>{row.goal_difference}</td>

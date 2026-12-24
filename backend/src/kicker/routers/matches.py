@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
@@ -33,20 +33,15 @@ def create_match(
             if old.request_data != data:
                 raise HTTPException(409, "This submission key already has a different result")
             return schemas.MatchOut.model_validate(old)
-    if any(a.table_name == activity.OFFICE_TABLE for a in activity.active_assignments(db, org_id)):
-        raise HTTPException(409, "Finish the assigned game on the office table first")
-    hold = activity.regroup_hold(db, org_id)
-    if hold and (
-        hold["table_name"] == activity.OFFICE_TABLE
-        or any(p.user_id in hold["player_ids"] for p in payload.players)
-    ):
-        raise HTTPException(
-            409, "The tournament is holding this table or players for its next draw"
-        )
-    queue = db.get(m.OfficeQueue, org_id)
-    if queue and queue.enabled:
-        raise HTTPException(409, "Pause the office queue before saving a manual game")
-    if any(db.get(m.ReservedPlayer, p.user_id) for p in payload.players):
+    status = manual_status(db, org_id)
+    player_ids = {p.user_id for p in payload.players}
+    if status.blocked_by and status.blocked_by != "queue_enabled":
+        raise HTTPException(409, MANUAL_BLOCK_MESSAGES[status.blocked_by])
+    if player_ids.intersection(status.held_player_ids):
+        raise HTTPException(409, "The tournament is holding these players for its next draw")
+    if status.blocked_by == "queue_enabled":
+        raise HTTPException(409, MANUAL_BLOCK_MESSAGES[status.blocked_by])
+    if player_ids.intersection(status.reserved_player_ids):
         raise HTTPException(409, "A player already has an assigned game")
     match = results.record(
         db,
@@ -59,6 +54,50 @@ def create_match(
     )
     db.commit()
     return schemas.MatchOut.model_validate(match)
+
+
+class ManualStatus(BaseModel):
+    blocked_by: Literal["office_game", "tournament_game", "tournament_hold", "queue_enabled"] | None
+    reserved_player_ids: set[int]
+    held_player_ids: set[int]
+
+
+MANUAL_BLOCK_MESSAGES = {
+    "office_game": "Finish the assigned game on the office table first",
+    "tournament_game": "The office table is reserved for a tournament game",
+    "tournament_hold": "The tournament is holding the office table for its next draw",
+    "queue_enabled": "Pause the office queue before saving a manual game",
+}
+
+
+def manual_status(db: Session, org: int) -> ManualStatus:
+    assignments = activity.active_assignments(db, org)
+    office_game = next(
+        (game for game in assignments if game.table_name == activity.OFFICE_TABLE), None
+    )
+    hold = activity.regroup_hold(db, org, assignments)
+    queue = db.get(m.OfficeQueue, org)
+    blocked_by = None
+    if office_game is not None:
+        blocked_by = "office_game" if office_game.tournament_id is None else "tournament_game"
+    elif hold and hold["table_name"] == activity.OFFICE_TABLE:
+        blocked_by = "tournament_hold"
+    elif queue and queue.enabled:
+        blocked_by = "queue_enabled"
+    return ManualStatus(
+        blocked_by=blocked_by,
+        reserved_player_ids={
+            p["user_id"] for assignment in assignments for p in assignment.players
+        },
+        held_player_ids=set(hold["player_ids"]) if hold else set(),
+    )
+
+
+@router.get("/manual-status")
+def get_manual_status(
+    org: int = Depends(auth.get_org_id_public), db: Session = Depends(get_db)
+) -> ManualStatus:
+    return manual_status(db, org)
 
 
 def _utc_bound(value: datetime) -> datetime:
@@ -104,10 +143,20 @@ def list_matches(
         .order_by(m.Match.created_at.desc(), m.Match.id.desc())
         .offset(offset)
         .limit(limit)
-    )
+    ).all()
+    player_ids = {p.user_id for match in matches for p in match.players}
+    players = db.execute(
+        select(m.User.id, m.User.name, m.User.deleted_at).where(
+            m.User.organization_id == org_id, m.User.id.in_(player_ids)
+        )
+    ) if player_ids else []
     return schemas.MatchListOut(
         items=[schemas.MatchOut.model_validate(match) for match in matches],
         total=total,
+        player_display={
+            uid: schemas.PlayerDisplay(name=name, inactive=deleted is not None)
+            for uid, name, deleted in players
+        },
     )
 
 

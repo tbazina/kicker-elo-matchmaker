@@ -223,6 +223,9 @@ def test_regroup_waits_and_protects_shared_table(admin_client, session_factory, 
     assert score(admin_client, first["id"]).status_code == 200
     board = admin_client.get("/api/play").json()
     assert board["regroup_hold"]["table_name"] == "Table 1"
+    status = admin_client.get("/api/matches/manual-status").json()
+    assert status["blocked_by"] == "tournament_hold"
+    assert set(status["held_player_ids"]) == {p["user_id"] for p in first["players"]}
     assert len(board["assignments"]) == 1
     assert (
         admin_client.put("/api/play/office", json={"enabled": True, "mode": "singles"}).status_code
@@ -293,3 +296,37 @@ def test_regroup_score_and_override_do_not_double_book(admin_client, session_fac
     assert len({game["table_name"] for game in games}) == len(games)
     assert len({p["user_id"] for game in games for p in game["players"]}) == len(games) * 4
     assert admin_client.get("/api/matches").json()["total"] == 2
+
+
+def test_manual_status_tracks_queue_and_reservations(admin_client, session_factory):
+    ids = roster(session_factory, 8)
+    status_path = "/api/matches/manual-status"
+    assert admin_client.get(status_path).json()["blocked_by"] is None
+    enabled = admin_client.put("/api/play/office", json={"enabled": True, "mode": "doubles"})
+    assert enabled.status_code == 200
+    assert admin_client.get(status_path).json()["blocked_by"] == "queue_enabled"
+    for uid in ids[:4]:
+        assert admin_client.put(f"/api/play/office/players/{uid}?present=true").status_code == 200
+    (game,) = assignments(admin_client)
+    status = admin_client.get(status_path).json()
+    assert status["blocked_by"] == "office_game"
+    assert set(status["reserved_player_ids"]) == set(ids[:4])
+    assert status["held_player_ids"] == []
+
+    start_event(admin_client, ids[4:], 2, 1)
+    paused = admin_client.put("/api/play/office", json={"enabled": False, "mode": "doubles"})
+    assert paused.status_code == 200
+    manual = {
+        "mode": "singles", "goals_to_win": 5, "team1_score": 5, "team2_score": 2,
+        "players": [
+            {"user_id": uid, "team": i, "position": "singles"}
+            for i, uid in enumerate(ids[:2], 1)
+        ],
+    }
+    assert admin_client.post("/api/matches", json=manual).status_code == 409
+    assert score(admin_client, game["id"]).status_code == 200
+    status = admin_client.get(status_path).json()
+    assert status["blocked_by"] is None
+    assert set(status["reserved_player_ids"]) == set(ids[4:])
+    manual["players"][0]["user_id"] = ids[4]
+    assert admin_client.post("/api/matches", json=manual).status_code == 409

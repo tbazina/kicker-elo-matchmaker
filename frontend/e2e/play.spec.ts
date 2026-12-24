@@ -391,3 +391,131 @@ test('line-up text and keyboard focus are readable in both themes', async ({ pag
     await expect(focused).toHaveCSS('outline-width', '2px');
   }
 });
+
+test('manual scoring recovers a lost response and keeps inactive players in history', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/');
+  await login(page, 'Recovery admin');
+  const users = await (await page.request.get('/api/users')).json();
+  const ids = [1, 2].map(n => users.find((u: { name: string }) => u.name === `Recovery player ${n}`).id);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: '1v1', exact: true }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  for (const n of [1, 2]) {
+    await page.getByRole('button').filter({ has: page.getByText(`Recovery player ${n}`, { exact: true }) }).click();
+  }
+
+  await page.getByRole('button', { name: 'Team 1 wins', exact: true }).click();
+  await page.getByLabel('Goals scored by the losing team').fill('2');
+  const statusPath = /\/api\/matches\/manual-status$/;
+  await page.route(statusPath, (route) => route.fulfill({ status: 503 }));
+  await expect(page.getByRole('alert')).toContainText('Could not verify table availability');
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await expect(page.getByLabel('Goals scored by the losing team')).toHaveValue('2');
+  await page.unroute(statusPath);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+
+  const matchPath = /\/api\/matches$/;
+  let requestId: string | undefined;
+  await page.route(matchPath, async (route) => {
+    const saved = await route.fetch();
+    expect(saved.status()).toBe(201);
+    requestId = route.request().postDataJSON().request_id;
+    await route.abort();
+  });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Score awaiting confirmation' })).toBeVisible();
+  expect(await (await page.request.get('/api/matches')).json()).toMatchObject({ total: 1 });
+  await page.unroute(matchPath);
+  await page.getByRole('link', { name: 'Stats' }).click();
+  await page.getByRole('link', { name: 'Game', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Unconfirmed result' })).toContainText('Recovery player 1');
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  await page.getByRole('combobox').selectOption({ label: 'Shared' });
+  await page.getByRole('link', { name: 'Game', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Unconfirmed result' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to my organisation' }).click();
+  await expect(page.getByRole('region', { name: 'Unconfirmed result' })).toBeVisible();
+
+  await page.request.post('/api/auth/logout');
+  await page.goto('/login');
+  await login(page, 'Shared admin');
+  await expect(page.getByRole('region', { name: 'Unconfirmed result' })).toHaveCount(0);
+  await page.request.post('/api/auth/logout');
+  await page.goto('/login');
+  await login(page, 'Recovery admin');
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Unconfirmed result' })).toContainText('Final score 5 : 2');
+  const retryResponse = responseTo(page, matchPath);
+  await page.getByRole('button', { name: 'Retry save' }).click();
+  expect((await retryResponse).request().postDataJSON().request_id).toBe(requestId);
+  await expect(page.getByText('Result saved.', { exact: true })).toBeVisible();
+  const history = await (await page.request.get('/api/matches')).json();
+  expect(history.total).toBe(1);
+  const rating = (await (await page.request.get('/api/users')).json()).find((u: { id: number }) => u.id === ids[0]);
+  expect(rating.games_singles).toBe(1);
+  await manualScore(page, 'singles', 1);
+  expect(await (await page.request.get('/api/matches')).json()).toMatchObject({ total: 2 });
+  expect((await page.request.delete(`/api/users/${ids[0]}`)).status()).toBe(204);
+
+  await page.getByRole('button', { name: /^History/ }).click();
+  const session = page.getByRole('dialog', { name: 'This session' });
+  await expect(session.getByText('Recovery player 1 · Inactive').first()).toBeVisible();
+  await page.goto('/stats/games');
+  const team = page.getByRole('group', { name: 'Team 1, winner' }).first();
+  await expect(team.getByText('Recovery player 1 · Inactive')).toBeVisible();
+  await expect(team.getByRole('img', { name: 'singles' })).toBeVisible();
+  await expect(team.getByText(/^\+\d+$/)).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Player' }).locator('option', { hasText: 'Recovery player 1' })).toHaveCount(0);
+});
+
+test('shared-table conflicts are visible and long tournament labels fit the scoring screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/');
+  await login(page, 'Shared admin');
+  const users = await (await page.request.get('/api/users')).json() as { id: number; name: string }[];
+  const ids = users.filter(u => /^Shared player [2-8]$/.test(u.name)).map(u => u.id);
+
+  for (const n of [2, 3, 4, 5]) {
+    await page.getByRole('button').filter({ has: page.getByText(`Shared player ${n}`, { exact: true }) }).click();
+  }
+  await page.getByRole('button', { name: 'Team 1 wins', exact: true }).click();
+  await page.getByLabel('Goals scored by the losing team').fill('2');
+  const manualPath = /\/api\/matches$/;
+  await page.route(manualPath, async (route) => {
+    for (const id of ids.slice(0, 2)) {
+      expect((await page.request.put(`/api/play/office/players/${id}?present=true`)).ok()).toBe(true);
+    }
+    expect((await page.request.put('/api/play/office', { data: { enabled: true, mode: 'singles' } })).ok()).toBe(true);
+    await route.continue();
+  });
+  const blocked = responseTo(page, manualPath);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  expect((await blocked).status()).toBe(409);
+  await page.unroute(manualPath);
+  await expect(page.getByRole('status').filter({ hasText: 'Finish the assigned game on the office table first.' })).toBeVisible();
+  await expect(page.getByLabel('Goals scored by the losing team')).toHaveValue('2');
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+
+  const longTable = 'ChampionshipTable'.repeat(4);
+  const event = await page.request.post('/api/play/events', { data: {
+    name: 'Quarterfinals'.repeat(7), player_ids: ids.slice(2, 6), tables: ['Table 1', longTable], goals: 5, target: 3,
+  } });
+  expect(event.status()).toBe(201);
+  expect((await page.request.post(`/api/play/events/${(await event.json()).id}/start`)).ok()).toBe(true);
+  await page.getByRole('link', { name: 'Tournaments' }).click();
+  const officeCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Table 1', exact: true }) });
+  await expect(officeCard.getByText('Occupied by the office queue')).toBeVisible();
+  const tableCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: longTable, exact: true }) });
+  await tableCard.getByLabel('Team 1 goals').fill('5');
+  await tableCard.getByLabel('Team 2 goals').fill('3');
+  await expect(tableCard.getByRole('button', { name: 'Save result' })).toBeEnabled();
+  for (const width of [320, 390, 430, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const scroller = page.locator('main > div');
+    expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+  const scored = responseTo(page, /\/api\/play\/assignments\/\d+\/result$/);
+  await tableCard.getByRole('button', { name: 'Save result' }).click();
+  expect((await scored).status()).toBe(200);
+});

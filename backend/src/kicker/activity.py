@@ -154,7 +154,7 @@ def _draw_state(db: Session, event: m.Tournament, occupied: list[m.Assignment]):
     return underway, tables, counted, visits, eligible, available, hold
 
 
-def regroup_hold(db: Session, org: int):
+def regroup_hold(db: Session, org: int, occupied: list[m.Assignment] | None = None):
     event = db.scalar(
         select(m.Tournament).where(
             m.Tournament.organization_id == org,
@@ -163,7 +163,9 @@ def regroup_hold(db: Session, org: int):
         )
     )
     if event:
-        return _draw_state(db, event, active_assignments(db, org))[-1]
+        if occupied is None:
+            occupied = active_assignments(db, org)
+        return _draw_state(db, event, occupied)[-1]
     return None
 
 

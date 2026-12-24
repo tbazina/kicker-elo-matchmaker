@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 
 import { useMatches } from '../api/hooks';
-import type { Match, Position, User } from '../api/types';
+import type { Match, PlayerDisplay, Position, User } from '../api/types';
 import Avatar from './Avatar';
 import MatchCard from './MatchCard';
 import { SESSION_GAP_MS } from '../utils/session';
@@ -55,13 +55,14 @@ export default function SessionHistory({
 
   return (
     <div className="space-y-3 px-1">
-      <SessionTotals totals={totalsByUser} usersById={usersById} />
+      <SessionTotals totals={totalsByUser} usersById={usersById} playerDisplay={matchesQ.data?.player_display} />
       <ul className="space-y-2">
         {sessionMatches.map((m) => (
           <li key={m.id}>
             <MatchCard
               match={m}
               usersById={usersById}
+              playerDisplay={matchesQ.data?.player_display}
             />
           </li>
         ))}
@@ -73,8 +74,10 @@ export default function SessionHistory({
 function SessionTotals({
   totals,
   usersById,
+  playerDisplay,
 }: {
   totals: Map<number, PositionTotals>;
+  playerDisplay?: PlayerDisplay;
   usersById: Record<number, User>;
 }) {
   const rows = useMemo(() => {
@@ -96,11 +99,12 @@ function SessionTotals({
       <ul className="divide-y divide-line">
         {rows.map(({ userId, totals: t }) => {
           const u = usersById[userId];
-          if (!u) return null;
+          const display = playerDisplay?.[userId];
+          const name = display?.name ?? u?.name ?? 'Player unavailable';
           return (
             <li key={userId} className="flex items-center gap-2 py-1.5">
-              <Avatar user={u} size="sm" />
-              <span className="flex-1 truncate text-sm text-ink">{u.name}</span>
+              {(display || u) && <Avatar user={{ name, avatar_url: display?.inactive ? null : u?.avatar_url ?? null }} size="sm" />}
+              <span className="min-w-0 flex-1 text-sm text-ink [overflow-wrap:anywhere]">{name}{display?.inactive && ' · Inactive'}</span>
               <PositionDelta label="⚔" value={t.attacker} />
               <PositionDelta label="🛡" value={t.defender} />
               <PositionDelta label="🤺" value={t.singles} />
@@ -119,7 +123,7 @@ function PositionDelta({ label, value }: { label: string; value: number | undefi
   return (
     <span className="w-14 text-right text-[11px] tabular-nums">
       <span className="text-ink2">{label} </span>
-      <span className={`font-semibold ${value >= 0 ? 'text-pitch' : 'text-accent'}`}>
+      <span className={`font-semibold ${value >= 0 ? 'text-ink' : 'text-ink2'}`}>
         {value >= 0 ? '+' : ''}
         {value.toFixed(1)}
       </span>

@@ -2,7 +2,7 @@ import { formatTime } from '../utils/date';
 import { Link } from 'react-router-dom';
 
 import { useMe } from '../api/hooks';
-import type { Match, MatchPlayer, Position, User } from '../api/types';
+import type { Match, MatchPlayer, PlayerDisplay, Position, User } from '../api/types';
 import Avatar from './Avatar';
 
 const POS_ABBR: Record<Position, string> = {
@@ -22,12 +22,14 @@ function pitchOrder(pos: Position, team: 1 | 2): number {
 export default function MatchCard({
   match,
   usersById,
+  playerDisplay = {},
   date,
   onCorrect,
   className,
 }: {
   match: Match;
   usersById: Record<number, User>;
+  playerDisplay?: PlayerDisplay;
   date?: string;
   onCorrect?: () => void;
   className?: string;
@@ -70,6 +72,7 @@ export default function MatchCard({
               <TeamLine
                 players={team === 1 ? team1 : team2}
                 usersById={usersById}
+                playerDisplay={playerDisplay}
                 align={team === 1 ? 'right' : 'left'}
                 isWinner={winner}
                 meId={meId}
@@ -91,12 +94,14 @@ export default function MatchCard({
 function TeamLine({
   players,
   usersById,
+  playerDisplay,
   align,
   isWinner,
   meId,
 }: {
   players: MatchPlayer[];
   usersById: Record<number, User>;
+  playerDisplay: PlayerDisplay;
   align: 'left' | 'right';
   isWinner: boolean;
   meId: number | null;
@@ -106,30 +111,23 @@ function TeamLine({
       className={`flex min-w-0 flex-col gap-1 ${align === 'right' ? 'sm:items-end' : 'sm:items-start'}`}
     >
       {players.map((p) => {
-        const u = usersById[p.user_id];
-        if (!u) {
-          return (
-            <div key={p.user_id} className="text-sm text-ink2">
-              #{p.user_id}
-            </div>
-          );
-        }
+        const display = playerDisplay[p.user_id];
+        const user = display?.inactive ? undefined : usersById[p.user_id];
+        const name = display?.name ?? user?.name ?? 'Player unavailable';
         const delta = p.rating_delta;
         const posLabel = POS_ABBR[p.position];
         const isMe = p.user_id === meId;
-        return (
-          <Link
-            to={`/stats/users/${u.id}`}
-            key={p.user_id}
-            className={`flex min-w-0 max-w-full items-center gap-1.5 ${
-              align === 'right' ? 'sm:flex-row-reverse sm:text-right' : ''
-            }`}
-          >
-            <Avatar user={u} size="sm" className={`shrink-0 ${isMe ? 'ring-2 ring-pitch' : ''}`} />
+        const row = `flex min-w-0 max-w-full items-center gap-1.5 ${
+          align === 'right' ? 'sm:flex-row-reverse sm:text-right' : ''
+        }`;
+        const content = (
+          <>
+            {(display || user) && <Avatar user={{ name, avatar_url: user?.avatar_url ?? null }}
+              size="sm" className={`shrink-0 ${isMe ? 'ring-2 ring-pitch' : ''}`} />}
             <span
               className={`min-w-0 [overflow-wrap:anywhere] text-sm ${isWinner ? 'font-semibold text-ink' : 'text-ink2'} ${isMe ? 'underline decoration-pitch/40 underline-offset-2' : ''}`}
             >
-              {u.name}
+              {name}{display?.inactive && <span className="text-ink2"> · Inactive</span>}
             </span>
             {posLabel && (
               <span className="shrink-0 text-[10px] font-semibold text-ink2" role="img" aria-label={p.position}>{posLabel}</span>
@@ -142,8 +140,11 @@ function TeamLine({
               {delta >= 0 ? '+' : ''}
               {delta.toFixed(0)}
             </span>
-          </Link>
+          </>
         );
+        return !display?.inactive && (user || display)
+          ? <Link className={row} key={p.user_id} to={`/stats/users/${p.user_id}`}>{content}</Link>
+          : <div className={row} key={p.user_id}>{content}</div>;
       })}
     </div>
   );

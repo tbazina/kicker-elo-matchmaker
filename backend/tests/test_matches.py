@@ -1,5 +1,7 @@
 import pytest
 
+from kicker import models
+
 
 def _create_user(client, name: str, password: str = "pw12345678") -> int:
     r = client.post(
@@ -344,3 +346,29 @@ def test_non_admin_cannot_exceed_limit_cap(client, admin_client):
 def test_admin_can_exceed_limit_cap(admin_client):
     r = admin_client.get("/api/matches?limit=10000")
     assert r.status_code == 200
+
+
+def test_history_names_include_inactive_players_in_only_the_selected_organization(
+    admin_client, two_players, session_factory
+):
+    ids = two_players
+    payload = {
+        "mode": "singles", "goals_to_win": 5, "team1_score": 5, "team2_score": 2,
+        "players": [
+            {"user_id": uid, "team": i, "position": "singles"}
+            for i, uid in enumerate(ids, 1)
+        ],
+    }
+    assert admin_client.post("/api/matches", json=payload).status_code == 201
+    assert admin_client.delete(f"/api/users/{ids[0]}").status_code == 204
+    history = admin_client.get("/api/matches").json()
+    assert history["player_display"] == {
+        str(ids[0]): {"name": "Eve", "inactive": True},
+        str(ids[1]): {"name": "Frank", "inactive": False},
+    }
+    assert history["items"][0]["players"][0]["position"] == "singles"
+    assert history["items"][0]["players"][0]["rating_delta"] != 0
+    with session_factory() as db:
+        db.add(models.Organization(id=2, name="Second organization"))
+        db.commit()
+    assert admin_client.get("/api/matches?org_id=2").json()["player_display"] == {}

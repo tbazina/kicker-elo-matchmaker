@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { useCanManage, useMatches, useUsersById } from '../api/hooks';
-import type { Match, Mode, User } from '../api/types';
+import type { Match, Mode, PlayerDisplay, User } from '../api/types';
 import ResultTools from './ResultTools';
 import MatchCard from '../match/MatchCard';
 import { SESSION_GAP_MS } from '../utils/session';
@@ -173,6 +173,7 @@ export default function GamesListPage() {
           <SessionList
             items={items}
             usersById={usersById}
+            playerDisplay={matchesQ.data?.player_display}
             onCorrect={canManage ? setCorrecting : undefined}
           />
         )}
@@ -266,9 +267,11 @@ function groupIntoSessions(matches: Match[]): Match[][] {
 function SessionList({
   items,
   usersById,
+  playerDisplay,
   onCorrect,
 }: {
   items: Match[];
+  playerDisplay?: PlayerDisplay;
   usersById: Record<number, User>;
   onCorrect?: (match: Match) => void;
 }) {
@@ -296,6 +299,7 @@ function SessionList({
                   <MatchCard
                     match={m}
                     usersById={usersById}
+                    playerDisplay={playerDisplay}
                     date={formatDate(m.created_at)}
                     onCorrect={onCorrect ? () => onCorrect(m) : undefined}
                   />

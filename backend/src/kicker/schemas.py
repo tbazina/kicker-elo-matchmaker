@@ -155,9 +155,15 @@ class MatchOut(BaseModel):
     version: int
 
 
+class PlayerDisplay(BaseModel):
+    name: str
+    inactive: bool
+
+
 class MatchListOut(BaseModel):
     items: list[MatchOut]
     total: int
+    player_display: dict[int, PlayerDisplay] = Field(default_factory=dict)
 
 
 class BalanceIn(BaseModel):

@@ -22,7 +22,7 @@ def run(storage: str) -> None:
     upgrade_database(engine)
     password = hash_password("browser-test-password")
     with SessionLocal() as db:
-        for i, group in enumerate(("Office", "Tournament", "Import"), start=1):
+        for i, group in enumerate(("Office", "Tournament", "Import", "Recovery", "Shared"), start=1):
             db.add(Organization(id=i, name=group))
             db.flush()
             db.add(

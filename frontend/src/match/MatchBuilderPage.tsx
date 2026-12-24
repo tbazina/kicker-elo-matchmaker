@@ -11,17 +11,21 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 
+import { Link } from 'react-router-dom';
+import { ApiError, getOrgOverride } from '../api/client';
 import {
   useBalance,
   useCanManage,
   useCreateMatch,
   useMatches,
+  useManualStatus,
+  useMe,
   usePreview,
   useSettings,
   useUsers,
   useUsersById,
 } from '../api/hooks';
-import type { Lineup, MatchPlayerInput, Mode, User } from '../api/types';
+import type { Lineup, ManualScore, ManualStatus, MatchPlayerInput, Mode, User } from '../api/types';
 import Modal from '../components/Modal';
 import Avatar from './Avatar';
 import RosterTile from './RosterTile';
@@ -113,7 +117,53 @@ function announceLineup(text: string): boolean {
   return true;
 }
 
+const tableMessages: Record<NonNullable<ManualStatus['blocked_by']>, string> = {
+  office_game: 'Finish the assigned game on the office table first.',
+  tournament_game: 'The office table is reserved for a tournament game.',
+  tournament_hold: 'The tournament is holding the office table for its next draw.',
+  queue_enabled: 'Pause the office queue before saving a manual game.',
+};
+
+type PendingScore = { score: ManualScore; names: Record<number, string> };
+
+const tabScores = new Map<string, PendingScore>();
+
+function readPendingScore(scope: string): PendingScore | undefined {
+  try {
+    const saved = sessionStorage.getItem(scope);
+    if (saved) return JSON.parse(saved);
+  } catch { /* Continue with the in-memory draft if storage is unavailable. */ }
+  return tabScores.get(scope);
+}
+
+function writePendingScore(scope: string, pending?: PendingScore) {
+  if (pending) tabScores.set(scope, pending);
+  else tabScores.delete(scope);
+  try {
+    if (pending) sessionStorage.setItem(scope, JSON.stringify(pending));
+    else sessionStorage.removeItem(scope);
+  } catch { /* The in-memory draft still survives navigation within the tab. */ }
+}
+
 export default function MatchBuilderPage() {
+  const me = useMe();
+  const scope = `kicker:manual-score:${me.data?.id ?? 'guest'}:${getOrgOverride() ?? me.data?.organization_id ?? 1}`;
+  if (me.isError) return <p role="alert" className="p-4">
+    Could not confirm your session. <button onClick={() => me.refetch()}>Try again</button>
+  </p>;
+  return <ManualGame key={scope} scope={scope} signedIn={Boolean(me.data)} />;
+}
+
+function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
+  const status = useManualStatus(scope);
+  const [pending, setPending] = useState(() => readPendingScore(scope));
+  const [saveMessage, setSaveMessage] = useState('');
+  const mounted = useRef(false);
+  const sending = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const usersQ = useUsers();
   const settingsQ = useSettings();
   const balance = useBalance();
@@ -338,7 +388,7 @@ export default function MatchBuilderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    if (mode !== 'doubles') return;
+    if (mode !== 'doubles' || pending) return;
     if (!complete) return;
     if (lastInteractionRef.current !== 'tap') return;
     if (balance.isPending) return;
@@ -352,7 +402,7 @@ export default function MatchBuilderPage() {
     lastAutoBalancedIds.current = ids;
     onBalance();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [complete, mode, slots, balance.isPending]);
+  }, [complete, mode, slots, balance.isPending, pending]);
 
   // Score preview & commit ----------------------------------------------------
   const players: MatchPlayerInput[] = useMemo(
@@ -373,10 +423,13 @@ export default function MatchBuilderPage() {
 
   const preview = usePreview();
   const commit = useCreateMatch();
+  const restoreScore = useRef<ManualScore>();
 
   useEffect(() => {
-    setLoserTeam(null);
-    setLoserScore(null);
+    const restore = restoreScore.current;
+    restoreScore.current = undefined;
+    setLoserTeam(restore ? (restore.team1_score < restore.team2_score ? 1 : 2) : null);
+    setLoserScore(restore ? Math.min(restore.team1_score, restore.team2_score) : null);
     preview.reset();
     if (complete) {
       preview.mutate({ mode, goals_to_win: effectiveGoalsToWin, players });
@@ -412,36 +465,65 @@ export default function MatchBuilderPage() {
     }
   }
 
-  const submission = useRef<{ key: string; score: string } | null>(null);
+  const availability = status.isError ? undefined : status.data;
+  const blocker = availability?.blocked_by;
+  const conflict = blocker ? tableMessages[blocker]
+    : players.some((player) => availability?.held_player_ids.includes(player.user_id))
+      ? 'The tournament is holding a selected player for its next draw.'
+      : players.some((player) => availability?.reserved_player_ids.includes(player.user_id))
+        ? 'A selected player already has an assigned game.' : '';
+
+  async function submit(draft: PendingScore) {
+    if (sending.current) return;
+    sending.current = true;
+    setSaveMessage('');
+    const { score } = draft;
+    let rejected = false;
+    try {
+      await commit.mutateAsync(score);
+    } catch (error) {
+      rejected = error instanceof ApiError && [400, 409, 422].includes(error.status);
+      if (!rejected) return;
+      void status.refetch();
+    } finally {
+      sending.current = false;
+    }
+    const stored = readPendingScore(scope);
+    if (stored && stored.score.request_id !== score.request_id) return;
+    writePendingScore(scope);
+    if (!mounted.current) return;
+    setPending(undefined);
+    lastInteractionRef.current = 'drag';
+    setMode(score.mode);
+    setLineup(Object.fromEntries(score.players.map((player) => [
+      `team${player.team}.${player.position}`, player.user_id,
+    ])));
+    if (rejected) {
+      if (effectiveGoalsToWin !== score.goals_to_win) setGoalsToWinRaw(score.goals_to_win);
+      restoreScore.current = score;
+    } else {
+      setSaveMessage('Result saved.');
+    }
+    setRefreshKey((key) => key + 1);
+  }
 
   function commitMatch() {
-    if (!isSet || commit.isPending) return;
-    const score = JSON.stringify([mode, players, effectiveGoalsToWin, team1Score, team2Score]);
-    if (submission.current?.score !== score) {
-      const random = crypto.getRandomValues(new Uint32Array(4));
-      const key = Array.from(random, (part) => part.toString(16).padStart(8, '0')).join('');
-      submission.current = { score, key };
-    }
-    commit.mutate(
-      {
+    if (!complete || !isSet || !availability || conflict || pending || sending.current) return;
+    const random = crypto.getRandomValues(new Uint32Array(4));
+    const draft: PendingScore = {
+      score: {
         mode,
-        request_id: submission.current.key,
+        request_id: Array.from(random, (part) => part.toString(16).padStart(8, '0')).join(''),
         goals_to_win: effectiveGoalsToWin,
         team1_score: team1Score,
         team2_score: team2Score,
         players,
       },
-      {
-        onSuccess: () => {
-          // Keep slots so the same lineup can play another round; refresh the
-          // preview deltas because ratings just changed.
-          submission.current = null;
-          setLoserTeam(null);
-          setLoserScore(null);
-          setRefreshKey((k) => k + 1);
-        },
-      },
-    );
+      names: Object.fromEntries(players.map(({ user_id }) => [user_id, usersById[user_id]?.name])),
+    };
+    writePendingScore(scope, draft);
+    setPending(draft);
+    void submit(draft);
   }
 
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 639px)').matches);
@@ -456,7 +538,22 @@ export default function MatchBuilderPage() {
     <DndContext sensors={sensors} onDragEnd={onDragEnd} autoScroll={false}>
     <div className="mx-auto h-full max-w-5xl overflow-y-auto">
       <div className="flex flex-col gap-3 px-3 pb-3 pt-3 md:px-6">
-        {compact ? <section className="grid gap-3" aria-label="Line-up">
+        {status.isError ? <p role="alert">
+          Could not verify table availability. <button className="underline" onClick={() => status.refetch()}>Try again</button>
+        </p> : !availability ? <p role="status">Checking table availability …</p> : conflict && <p role="status">
+          {conflict}{signedIn && (blocker === 'queue_enabled' || blocker === 'office_game') &&
+            <> <Link to="/office" className="underline">Open the queue</Link></>}
+        </p>}
+        {pending ? <section aria-label="Unconfirmed result" className="space-y-2 rounded-xl border border-line p-3 [overflow-wrap:anywhere]">
+          <h2 className="font-semibold">{commit.isPending ? 'Saving result …' : 'Score awaiting confirmation'}</h2>
+          {([1, 2] as const).map((team) => <p key={team}>
+            Team {team} · {pending.score.players.filter((p) => p.team === team)
+              .map((p) => `${pending.names[p.user_id] ?? 'Player unavailable'} (${p.position === 'singles' ? 'player' : p.position})`).join(', ')}
+          </p>)}
+          <p>Final score {pending.score.team1_score} : {pending.score.team2_score} · First to {pending.score.goals_to_win}</p>
+          <button type="button" className="min-h-11 rounded-lg bg-pitch px-3 text-white disabled:opacity-50"
+            disabled={!availability || commit.isPending} onClick={() => void submit(pending)}>Retry save</button>
+        </section> : compact ? <section className="grid gap-3" aria-label="Line-up">
           <div className="flex flex-wrap gap-2">
             <button type="button" className="min-h-11 rounded border border-line px-2 text-sm" onClick={() => setSettingsOpen(true)}>Settings</button>
             {mode === 'doubles' && <button type="button" className="min-h-11 rounded border border-line px-2 text-sm"
@@ -492,7 +589,7 @@ export default function MatchBuilderPage() {
             : <p className="text-sm">{team1Score} : {team2Score}
               {loserTeam !== null && loserScore !== null && preview.data && ` · Elo ${Math.round(lookupTeamDelta(loserTeam, loserScore, 1) ?? 0)} / ${Math.round(lookupTeamDelta(loserTeam, loserScore, 2) ?? 0)}`}</p>}
           <button type="button" className="min-h-11 rounded-lg bg-pitch text-white disabled:opacity-50"
-            disabled={!complete || !isSet || commit.isPending} onClick={commitMatch}>Save</button>
+            disabled={!complete || !isSet || !availability || !!conflict || commit.isPending} onClick={commitMatch}>Save</button>
         </section> :
         <Pitch
           mode={mode}
@@ -524,12 +621,14 @@ export default function MatchBuilderPage() {
           team1Score={team1Score}
           team2Score={team2Score}
           isCommitting={commit.isPending}
+          canSave={Boolean(availability) && !conflict}
           onCommit={commitMatch}
         />}
 
+        {saveMessage && <p role="status">{saveMessage}</p>}
         {speechStatus && <p role="status">{speechStatus}</p>}
-        {commit.isError && (
-          <p className="text-sm text-red-600">{(commit.error as Error).message}</p>
+        {commit.isError && `${commit.error.message}.` !== conflict && (
+          <p role="alert" className="text-sm text-ink">{commit.error.message}</p>
         )}
       </div>
 
@@ -544,12 +643,12 @@ export default function MatchBuilderPage() {
         <span aria-hidden className="text-ink2">›</span>
       </button>
 
-      <Roster
+      {!pending && <Roster
         users={sortedUsers}
         slots={slots}
         armed={armed}
         onTap={onRosterTap}
-      />
+      />}
 
       <Modal
         open={historyOpen}
@@ -616,6 +715,7 @@ function Pitch({
   team1Score,
   team2Score,
   isCommitting,
+  canSave,
   onCommit,
 }: {
   mode: Mode;
@@ -648,6 +748,7 @@ function Pitch({
   team1Score: number;
   team2Score: number;
   isCommitting: boolean;
+  canSave: boolean;
   onCommit: () => void;
 }) {
   const balanceBg = !canBalance
@@ -703,7 +804,7 @@ function Pitch({
             <div className="flex-[2.5]" aria-hidden />
             <button
               onClick={onCommit}
-              disabled={!complete || !isSet || isCommitting}
+              disabled={!complete || !isSet || !canSave || isCommitting}
               className={`flex w-full flex-col items-center justify-center gap-1 rounded-2xl px-2 py-3 shadow-lg transition-colors disabled:cursor-not-allowed ${
                 complete && isSet
                   ? 'bg-pitch text-white ring-2 ring-pitch'
