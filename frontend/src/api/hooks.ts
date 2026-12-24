@@ -156,7 +156,7 @@ export const usePasswordTokenLookup = (token: string | null) =>
   });
 
 export const useMatches = (
-  opts: { userId?: number; mode?: Mode; limit?: number; offset?: number; eventId?: number; table?: string; after?: string; before?: string } = {},
+  opts: { userId?: number; mode?: Mode; limit?: number; offset?: number; eventId?: number; table?: string; after?: string; before?: string; enabled?: boolean } = {},
 ) => {
   const { userId, mode, limit = 50, offset = 0, eventId, table, after, before } = opts;
   return useQuery({
@@ -171,6 +171,7 @@ export const useMatches = (
       if (before) qs.set('before', before);
       return api.get<MatchList>(`/api/matches?${qs.toString()}`);
     },
+    enabled: opts.enabled,
     placeholderData: (prev) => prev,
   });
 };

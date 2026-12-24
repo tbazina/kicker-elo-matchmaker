@@ -129,6 +129,33 @@ def test_office_queue_refills_and_rotates(admin_client, session_factory, mode, s
     assert not assignments(admin_client)
 
 
+@pytest.mark.parametrize("tournament", [False, True])
+def test_board_poll_names_only_active_players_in_its_organization(
+    admin_client, session_factory, tournament
+):
+    ids = roster(session_factory, 5)
+    if tournament:
+        start_event(admin_client, ids[:4], 1, 1)
+    else:
+        admin_client.put("/api/play/office", json={"enabled": True, "mode": "doubles"})
+        for uid in ids[:4]:
+            admin_client.put(f"/api/play/office/players/{uid}?present=true")
+
+    with session_factory() as db:
+        db.add(models.Organization(id=2, name="Other organization"))
+        db.commit()
+
+    board = admin_client.get("/api/play").json()
+    assert board["assignment_player_names"] == {
+        str(uid): f"Player {i + 1}" for i, uid in enumerate(ids[:4])
+    }
+    assert board == admin_client.get("/api/play").json()
+    other = admin_client.get("/api/play?org_id=2").json()
+    assert other["assignments"] == []
+    assert other["assignment_player_names"] == {}
+    assert admin_client.get("/api/matches").json()["total"] == 0
+
+
 def test_draw_uniformity_and_table_rotation():
     ratings = {uid: elo.PlayerRatings(uid, 1600, 1600, 1600) for uid in range(1, 5)}
     partners = Counter()

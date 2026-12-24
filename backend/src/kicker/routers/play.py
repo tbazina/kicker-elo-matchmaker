@@ -50,10 +50,22 @@ def board(org: int = Depends(auth.get_org_id), db: Session = Depends(get_db)):
             .order_by(m.Tournament.id.desc())
         )
     )
+    assignments = activity.active_assignments(db, org)
+    player_ids = {player["user_id"] for game in assignments for player in game.players}
+    names = dict(
+        db.execute(
+            select(m.User.id, m.User.name).where(
+                m.User.id.in_(player_ids),
+                m.User.organization_id == org,
+                m.User.deleted_at.is_(None),
+            )
+        ).tuples().all()
+    ) if player_ids else {}
     queue = db.get(m.OfficeQueue, org)
     return {
         "events": [dict(id=e.id, name=e.name, state=e.state) for e in events],
-        "assignments": activity.active_assignments(db, org),
+        "assignments": assignments,
+        "assignment_player_names": names,
         "office": dict(
             enabled=bool(queue and queue.enabled),
             mode=queue.mode if queue else "doubles",

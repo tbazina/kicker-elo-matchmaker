@@ -53,13 +53,13 @@ button {
 }
 
 /* Kill the browser-default blue focus outline (kept only for keyboard nav). */
-button:focus,
-a:focus,
-[role="button"]:focus {
+button:focus:not(:focus-visible),
+a:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible) {
   outline: none;
 }
 
 :focus-visible {
-  outline: 2px solid rgb(var(--c-pitch));
+  outline: 2px solid rgb(var(--c-ink2));
   outline-offset: 1px;
 }

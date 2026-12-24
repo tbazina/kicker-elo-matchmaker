@@ -43,51 +43,46 @@ export default function MatchCard({
   const displayDate = date ?? formatTime(new Date(match.created_at));
 
   return (
-    <div className={`relative rounded-xl bg-paper p-3 ring-1 ring-line ${className ?? ''}`}>
-      <div
-        className={`absolute bottom-2 top-2 w-1 rounded-full bg-pitch ${
-          match.winner_team === 1 ? 'left-1.5' : 'right-1.5'
-        }`}
-      />
-      <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-ink2">
+    <div className={`rounded-xl bg-paper p-3 ring-1 ring-line ${className ?? ''}`}>
+      <div className="mb-2 flex items-start justify-between gap-2 text-[10px] uppercase tracking-wider text-ink2">
         <span>{match.mode === 'doubles' ? '2v2' : '1v1'}</span>
-        <span className="flex items-center gap-2">
-          <span>{[match.event_name, match.table_name, displayDate].filter(Boolean).join(' · ')}</span>
+        <span className="flex min-w-0 items-start gap-2">
+          <span className="min-w-0 [overflow-wrap:anywhere]">{[match.event_name, match.table_name, displayDate].filter(Boolean).join(' · ')}</span>
           {onCorrect && (
             <button
               type="button"
               onClick={onCorrect}
-              className="rounded px-1 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/10"
+              className="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/10"
             >
               Correct
             </button>
           )}
         </span>
       </div>
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-        <TeamLine
-          players={team1}
-          usersById={usersById}
-          align="right"
-          isWinner={match.winner_team === 1}
-          meId={meId}
-        />
-        <div className="flex items-center gap-1 text-xl font-bold tabular-nums">
-          <span className={match.winner_team === 1 ? 'text-pitch' : 'text-ink2'}>
-            {match.team1_score}
-          </span>
-          <span className="text-ink2/40">:</span>
-          <span className={match.winner_team === 2 ? 'text-pitch' : 'text-ink2'}>
-            {match.team2_score}
-          </span>
-        </div>
-        <TeamLine
-          players={team2}
-          usersById={usersById}
-          align="left"
-          isWinner={match.winner_team === 2}
-          meId={meId}
-        />
+      <div className="grid gap-3 sm:grid-cols-2 sm:gap-2">
+        {([1, 2] as const).map((team) => {
+          const winner = match.winner_team === team;
+          return (
+            <div key={team} role="group" aria-label={`Team ${team}${winner ? ', winner' : ''}`}
+              className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 ${
+                team === 2 ? 'sm:grid-cols-[auto_minmax(0,1fr)]' : ''
+              }`}>
+              <TeamLine
+                players={team === 1 ? team1 : team2}
+                usersById={usersById}
+                align={team === 1 ? 'right' : 'left'}
+                isWinner={winner}
+                meId={meId}
+              />
+              <span className={`min-w-[2rem] rounded px-1 text-center text-xl font-bold tabular-nums ${
+                winner ? 'bg-surface text-ink ring-1 ring-ink2' : 'text-ink2'
+              } ${team === 2 ? 'sm:col-start-1 sm:row-start-1' : ''}`}>
+                <span className="sr-only">Goals: </span>
+                {team === 1 ? match.team1_score : match.team2_score}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -108,7 +103,7 @@ function TeamLine({
 }) {
   return (
     <div
-      className={`flex min-w-0 flex-col gap-1 ${align === 'right' ? 'items-end' : 'items-start'}`}
+      className={`flex min-w-0 flex-col gap-1 ${align === 'right' ? 'sm:items-end' : 'sm:items-start'}`}
     >
       {players.map((p) => {
         const u = usersById[p.user_id];
@@ -126,22 +121,22 @@ function TeamLine({
           <Link
             to={`/stats/users/${u.id}`}
             key={p.user_id}
-            className={`flex min-w-0 items-center gap-1.5 ${
-              align === 'right' ? 'flex-row-reverse' : ''
+            className={`flex min-w-0 max-w-full items-center gap-1.5 ${
+              align === 'right' ? 'sm:flex-row-reverse sm:text-right' : ''
             }`}
           >
-            <Avatar user={u} size="sm" className={isMe ? 'ring-2 ring-pitch' : ''} />
+            <Avatar user={u} size="sm" className={`shrink-0 ${isMe ? 'ring-2 ring-pitch' : ''}`} />
             <span
-              className={`truncate text-sm ${isWinner ? 'font-semibold text-ink' : 'text-ink2'} ${isMe ? 'underline decoration-pitch/40 underline-offset-2' : ''}`}
+              className={`min-w-0 [overflow-wrap:anywhere] text-sm ${isWinner ? 'font-semibold text-ink' : 'text-ink2'} ${isMe ? 'underline decoration-pitch/40 underline-offset-2' : ''}`}
             >
               {u.name}
             </span>
             {posLabel && (
-              <span className="shrink-0 text-[10px] font-semibold text-pitch">{posLabel}</span>
+              <span className="shrink-0 text-[10px] font-semibold text-ink2" role="img" aria-label={p.position}>{posLabel}</span>
             )}
             <span
               className={`shrink-0 text-[11px] tabular-nums font-medium ${
-                delta >= 0 ? 'text-pitch' : 'text-accent'
+                delta >= 0 ? 'text-ink' : 'text-ink2'
               }`}
             >
               {delta >= 0 ? '+' : ''}

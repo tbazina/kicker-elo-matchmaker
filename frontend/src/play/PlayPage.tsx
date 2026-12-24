@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import Modal from '../components/Modal';
 import { api, getOrgOverride } from '../api/client';
-import { useCanManage, useMe, useUsersById } from '../api/hooks';
-import type { MatchPlayerInput, Mode, User } from '../api/types';
+import { useCanManage, useMe, useUsers } from '../api/hooks';
+import type { MatchPlayerInput, Mode } from '../api/types';
 
 interface Assignment {
   id: number;
@@ -21,6 +21,7 @@ interface Board {
   regroup_hold: RegroupHold | null;
   events: EventSummary[];
   assignments: Assignment[];
+  assignment_player_names: Record<number, string>;
   queue: number[];
   office: { enabled: boolean; mode: Mode; table: string };
 }
@@ -66,10 +67,11 @@ function storedDraft(key?: string): ScoreDraft {
   return { scores: ['', ''], swaps: [] };
 }
 
-function TableCard({ game, table, users, allowed, draftKey, held }: {
+function TableCard({ game, table, names, retry, allowed, draftKey, held }: {
   game?: Assignment;
   table: string;
-  users: Record<number, User>;
+  names: Record<number, string>;
+  retry: () => void;
   allowed: boolean;
   draftKey?: string;
   held?: boolean;
@@ -85,6 +87,7 @@ function TableCard({ game, table, users, allowed, draftKey, held }: {
   function forgetDraft() {
     try { if (draftKey) sessionStorage.removeItem(draftKey); } catch {}
   }
+  const lineupKnown = game?.players.every((p) => Boolean(names[p.user_id]?.trim()));
   const valid = game && scores.every((s) => s !== '' && Number.isInteger(Number(s)) && Number(s) >= 0)
     && Math.max(...scores.map(Number)) === game.goals && Number(scores[0]) !== Number(scores[1]);
   return (
@@ -95,7 +98,7 @@ function TableCard({ game, table, users, allowed, draftKey, held }: {
           <p className="text-sm text-ink2">First to {game.goals} goals</p>
           <form onSubmit={(e) => {
             e.preventDefault();
-            if (valid) action.mutate({ method: 'post', path: `/api/play/assignments/${game.id}/result`,
+            if (allowed && lineupKnown && valid && !action.isPending) action.mutate({ method: 'post', path: `/api/play/assignments/${game.id}/result`,
               body: { team1_score: Number(scores[0]), team2_score: Number(scores[1]), swap_roles: swaps } }, { onSuccess: forgetDraft });
           }}>
             <div className="grid grid-cols-2 gap-3">
@@ -106,7 +109,7 @@ function TableCard({ game, table, users, allowed, draftKey, held }: {
                     const role = swaps.includes(team)
                       ? p.position === 'attacker' ? 'defender' : 'attacker'
                       : p.position;
-                    return <p key={p.user_id} className="break-words text-sm">{users[p.user_id]?.name ?? p.user_id}
+                    return <p key={p.user_id} className="break-words text-sm">{names[p.user_id] || 'Name unavailable'}
                       {' · '}{roleNames[role]}</p>;
                   })}
                   {allowed && game.mode === 'doubles' && <label className="block text-xs">
@@ -121,14 +124,17 @@ function TableCard({ game, table, users, allowed, draftKey, held }: {
               ))}
             </div>
             {allowed && <div className="mt-3 flex flex-wrap gap-2">
-              <button className={primary} disabled={!valid || action.isPending}>Save result</button>
+              <button className={primary} disabled={!lineupKnown || !valid || action.isPending}>Save result</button>
               <button type="button" className={control} disabled={action.isPending}
                 onClick={() => setConfirmCancel(true)}>
                 Cancel game
               </button>
             </div>}
           </form>
-          {!valid && <p className="mt-2 text-sm text-ink2">Enter both scores. Exactly one team must reach {game.goals} goals.</p>}
+          {!lineupKnown && <p role="alert">
+            Could not confirm the line-up. <button type="button" className="underline" onClick={retry}>Try again</button>
+          </p>}
+          {allowed && lineupKnown && !valid && <p className="mt-2 text-sm text-ink2">Enter both scores. Exactly one team must reach {game.goals} goals.</p>}
           <Modal open={confirmCancel} onClose={() => setConfirmCancel(false)} title="Cancel game?">
             <p>The game will remain unscored. The next draw may start immediately.</p>
             <button type="button" className={control} disabled={action.isPending}
@@ -144,7 +150,7 @@ function TableCard({ game, table, users, allowed, draftKey, held }: {
 }
 
 export default function PlayPage({ office = false }: { office?: boolean }) {
-  const users = useUsersById();
+  const roster = useUsers();
   const canManage = useCanManage();
   const me = useMe().data;
   const scope = me && `kicker:score:${me.id}:${getOrgOverride() ?? me.organization_id}:`;
@@ -176,11 +182,17 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
     Could not load the table status. <button onClick={() => board.refetch()}>Try again</button>
   </p>;
   if (!board.data) return <p className="p-4">Loading …</p>;
-  const { events, assignments, office: queue, queue: checkedIn } = board.data;
+  const { events, assignments, assignment_player_names: names = {}, office: queue, queue: checkedIn } = board.data;
   const detail = event.data;
   const send = (method: 'post' | 'put', path: string, body?: unknown) =>
     action.mutate({ method, path: `/api/play${path}`, body });
-  const people = Object.values(users).sort((a, b) => a.name.localeCompare(b.name));
+  const people = [...(roster.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const rosterNames = new Map(people.map(({ id, name }) => [id, name]));
+  const playerName = (id: number) => names[id] || rosterNames.get(id) || 'Name unavailable';
+  const rosterWarning = roster.isError && <p role="alert" className="text-sm">
+    Could not load the player list. <button type="button" className="underline" onClick={() => roster.refetch()}>Try again</button>
+  </p>;
+  const retryBoard = () => board.refetch();
   const officeGame = assignments.find((game) => game.tournament_id === null);
   const playing = new Set(assignments.flatMap((game) => game.players.map((p) => p.user_id)));
   const eventGames = assignments.filter((game) => game.tournament_id === detail?.id);
@@ -199,7 +211,7 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
       {office ? <>
         {board.data.regroup_hold?.table_name === queue.table || assignments.some((game) => game.table_name === queue.table && game.tournament_id !== null)
           ? <p className={panel}>The table is reserved for the tournament.</p>
-          : <TableCard key={gameKey(officeGame) ?? 'free'} draftKey={gameKey(officeGame)} table={queue.table} game={officeGame} users={users} allowed />}
+          : <TableCard key={gameKey(officeGame) ?? 'free'} draftKey={gameKey(officeGame)} table={queue.table} game={officeGame} names={names} retry={retryBoard} allowed />}
         <section className={panel}>
           <div className="flex flex-wrap gap-2">
             <select aria-label="Game mode" className={control} value={queue.mode} disabled={action.isPending}
@@ -212,8 +224,9 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
             </button>
           </div>
           <h2 className="font-semibold">Waiting players</h2>
+          {rosterWarning}
           <ol className="list-decimal space-y-1 pl-5 text-sm">
-            {checkedIn.filter((id) => !playing.has(id)).map((id) => <li key={id}>{users[id]?.name ?? id}</li>)}
+            {checkedIn.filter((id) => !playing.has(id)).map((id) => <li key={id}>{playerName(id)}</li>)}
           </ol>
           <div className="flex flex-wrap gap-2">
             {people.map((p) => <button key={p.id} className={control} disabled={action.isPending}
@@ -230,6 +243,7 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
         </select>}
         {canManage && !activeEvent && <form className={panel} onSubmit={(e) => {
           e.preventDefault();
+          if (!roster.data) return;
           const fields = new FormData(e.currentTarget);
           action.mutate({ method: 'post', path: '/api/play/events', body: {
             name: fields.get('name'), tables: String(fields.get('tables')).split(',').map((table) => table.trim()),
@@ -247,13 +261,14 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
           <label className="block"><input type="checkbox" name="regroup" /> Wait for another table when the same four players would play again</label>
           <fieldset>
             <legend>Participants ({selected.length})</legend>
+            {rosterWarning}
             <div className="flex flex-wrap gap-2">
               {people.map((p) => <label key={p.id} className={control}><input type="checkbox"
                 checked={selected.includes(p.id)} onChange={(e) => setSelected(e.target.checked
                   ? [...selected, p.id] : selected.filter((id) => id !== p.id))} /> {p.name}</label>)}
             </div>
           </fieldset>
-          <button className={primary} disabled={selected.length < 4 || action.isPending}>Create</button>
+          <button className={primary} disabled={!roster.data || selected.length < 4 || action.isPending}>Create</button>
         </form>}
         {!events.length && !canManage && <p>There are no tournaments yet. <a href="/office">Go to the queue</a></p>}
         {event.error && <p role="alert">{event.error.message}</p>}
@@ -277,18 +292,19 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
           {detail.state !== 'finished' && <div className="grid gap-3 sm:grid-cols-2">
             {detail.tables.map((table) => {
               const game = eventGames.find((a) => a.table_name === table);
-              return <TableCard key={gameKey(game) ?? table} draftKey={gameKey(game)} held={detail.regroup_hold?.table_name === table} game={game} table={table} users={users} allowed={canManage} />;
+              return <TableCard key={gameKey(game) ?? table} draftKey={gameKey(game)} held={detail.regroup_hold?.table_name === table} game={game} table={table} names={names} retry={retryBoard} allowed={canManage} />;
             })}
           </div>}
           {detail.state !== 'finished' && <section className={panel}>
             <h3 className="font-semibold">Participants</h3>
+            {rosterWarning}
             <ul className="space-y-2">
               {detail.entrants.map((p) => {
                 const games = detail.standings.find((row) => row.user_id === p.user_id)?.games ?? 0;
                 return <li key={p.user_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <span>{users[p.user_id]?.name ?? p.user_id} · {games}/{detail.target} · {p.withdrawn ? 'Withdrawn'
+                  <span>{playerName(p.user_id)} · {games}/{detail.target} · {p.withdrawn ? 'Withdrawn'
                     : activeIds.has(p.user_id) ? 'Playing' : games >= detail.target ? 'Done' : 'Waiting'}</span>
-                  {canManage && detail.state !== 'closing' && <button className={control} disabled={action.isPending}
+                  {canManage && detail.state !== 'closing' && (names[p.user_id] || rosterNames.has(p.user_id)) && <button className={control} disabled={action.isPending}
                     onClick={() => send('put', `/events/${detail.id}/players/${p.user_id}?withdrawn=${!p.withdrawn}`)}>
                     {p.withdrawn ? 'Sign in' : 'Withdraw'}
                   </button>}
@@ -301,7 +317,7 @@ export default function PlayPage({ office = false }: { office?: boolean }) {
             <table className="w-full text-left text-sm">
               <thead><tr><th>Rank</th><th>Player</th><th>Wins</th><th>Games</th><th>Goal difference</th></tr></thead>
               <tbody>{detail.standings.map((row) => <tr className="border-t border-line" key={row.user_id}>
-                <td>{row.rank}</td><td>{users[row.user_id]?.name ?? row.user_id}</td>
+                <td>{row.rank}</td><td>{playerName(row.user_id)}</td>
                 <td>{row.wins}</td><td>{row.games}</td><td>{row.goal_difference}</td>
               </tr>)}</tbody>
             </table>

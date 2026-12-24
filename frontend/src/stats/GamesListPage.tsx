@@ -27,10 +27,16 @@ function parsePage(raw: string | null): number {
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
 }
 
-function dateFilter(value: string | null) {
-  if (!value) return undefined;
-  const date = new Date(value + 'T00:00:00');
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+function dateRangeError(after: string | null, before: string | null) {
+  if ([after, before].some((value) => value !== null && parseDateField(dateFieldValue(value)) !== value)) {
+    return 'Enter a valid date in DD/MM/YYYY format.';
+  }
+  if (after && before && after >= before) return 'Before must be later than From.';
+  return '';
+}
+
+function localMidnight(value: string | null) {
+  return value ? new Date(value + 'T00:00:00').toISOString() : undefined;
 }
 
 export default function GamesListPage() {
@@ -41,14 +47,23 @@ export default function GamesListPage() {
   const canManage = useCanManage();
   const usersById = useUsersById();
   const [correcting, setCorrecting] = useState<Match>();
-  const [dateError, setDateError] = useState('');
+  const [dateReset, setDateReset] = useState(0);
+  const [draftError, setDraftError] = useState<{ after: string | null; before: string | null; message: string }>();
+  const after = params.get('after');
+  const before = params.get('before');
+  const urlDateError = dateRangeError(after, before);
+  const dateError = draftError?.after === after && draftError.before === before ? draftError.message : '';
+  const allTournaments = new URLSearchParams(params);
+  allTournaments.delete('event_id');
+  allTournaments.delete('page');
   const [transfer, setTransfer] = useState(false);
   const matchesQ = useMatches({
     eventId: Number(params.get('event_id')) || undefined,
     userId: Number(params.get('user_id')) || undefined,
     table: params.get('table') || undefined,
-    after: dateFilter(params.get('after')),
-    before: dateFilter(params.get('before')),
+    enabled: !urlDateError,
+    after: urlDateError ? undefined : localMidnight(after),
+    before: urlDateError ? undefined : localMidnight(before),
     mode: filter === 'all' ? undefined : filter,
     limit: PAGE_SIZE,
     offset: (page - 1) * PAGE_SIZE,
@@ -90,13 +105,13 @@ export default function GamesListPage() {
               Import / Export
             </button>
           )}
-          <span className="text-xs text-ink2 tabular-nums">{total}</span>
+          <span className="text-xs text-ink2 tabular-nums">{!urlDateError && total}</span>
         </div>
       </div>
 
       <div className="px-3 pt-3">
         <FilterTabs filter={filter} onChange={setFilter} />
-        <form className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4" onSubmit={(e) => {
+        <form className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4" onChange={() => setDraftError(undefined)} onSubmit={(e) => {
           e.preventDefault();
           const fields = new FormData(e.currentTarget);
           const next = new URLSearchParams(params);
@@ -108,29 +123,43 @@ export default function GamesListPage() {
             const value = String(fields.get(field) ?? '').trim();
             const parsed = value && parseDateField(value);
             if (value && !parsed) {
-              setDateError('Enter a valid date in DD/MM/YYYY format.');
+              setDraftError({ after, before, message: 'Enter a valid date in DD/MM/YYYY format.' });
               return;
             }
             if (parsed) next.set(field, parsed); else next.delete(field);
           }
-          setDateError('');
+          const rangeError = dateRangeError(next.get('after'), next.get('before'));
+          if (rangeError) {
+            setDraftError({ after, before, message: rangeError });
+            return;
+          }
+          setDraftError(undefined);
           next.delete('page');
           setParams(next, { replace: true });
         }}>
-          <label>Player <select name="user_id" defaultValue={params.get('user_id') ?? ''} className="w-full rounded bg-surface p-1">
-            <option value="">All</option>
-            {Object.values(usersById).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-          </select></label>
-          <label>Table <input name="table" defaultValue={params.get('table') ?? ''} className="w-full rounded bg-surface p-1" /></label>
-          <label>From <input type="text" placeholder="DD/MM/YYYY" name="after" defaultValue={dateFieldValue(params.get('after'))} className="w-full rounded bg-surface p-1" /></label>
-          <label>Before <input type="text" placeholder="DD/MM/YYYY" name="before" defaultValue={dateFieldValue(params.get('before'))} className="w-full rounded bg-surface p-1" /></label>
+          <PlayerFilter key={params.get('user_id')} selected={params.get('user_id') ?? ''} users={usersById} />
+          <label>Table <input key={params.get('table')} name="table" defaultValue={params.get('table') ?? ''} className="w-full rounded bg-surface p-1" /></label>
+          <label>From <input key={`${dateReset}:${after}`} type="text" placeholder="DD/MM/YYYY" name="after" defaultValue={dateFieldValue(after)} className="w-full rounded bg-surface p-1" /></label>
+          <label>Before <input key={`${dateReset}:${before}`} type="text" placeholder="DD/MM/YYYY" name="before" defaultValue={dateFieldValue(before)} className="w-full rounded bg-surface p-1" /></label>
           <button className="rounded border border-line p-1">Filter</button>
+          {params.has('event_id') && <Link className="rounded border border-line p-1 text-center" to={`?${allTournaments}`}>All Tournaments</Link>}
           {dateError && <p role="alert" className="col-span-full">{dateError}</p>}
-          {params.has('event_id') && <Link className="rounded border border-line p-1 text-center" to="/stats/games">All Tournaments</Link>}
+          {urlDateError && <div className="col-span-full">
+            <p role="alert">Invalid date filter in this link. {urlDateError}</p>
+            <button type="button" className="underline" onClick={() => {
+              const next = new URLSearchParams(params);
+              next.delete('after');
+              next.delete('before');
+              next.delete('page');
+              setDraftError(undefined);
+              setDateReset((count) => count + 1);
+              setParams(next, { replace: true });
+            }}>Clear dates</button>
+          </div>}
         </form>
       </div>
 
-      <div className="flex-1 px-3 py-3">
+      {!urlDateError && <div className="flex-1 px-3 py-3">
         {matchesQ.isError && matchesQ.data && <p role="alert">
           The displayed games may be out of date. <button onClick={() => matchesQ.refetch()}>Try again</button>
         </p>}
@@ -147,11 +176,11 @@ export default function GamesListPage() {
             onCorrect={canManage ? setCorrecting : undefined}
           />
         )}
-      </div>
+      </div>}
 
       {correcting && <ResultTools correction={correcting} close={() => setCorrecting(undefined)} />}
       {transfer && <ResultTools close={() => setTransfer(false)} />}
-      {totalPages > 1 && (
+      {!urlDateError && totalPages > 1 && (
         <div className="sticky bottom-0 flex shrink-0 items-center justify-center gap-3 border-t border-line bg-paper px-3 py-2">
           <PagerButton disabled={page <= 1} onClick={() => setPage(page - 1)}>
             ← Back
@@ -165,6 +194,18 @@ export default function GamesListPage() {
         </div>
       )}
     </div>
+  );
+}
+
+function PlayerFilter({ selected, users }: { selected: string; users: Record<number, User> }) {
+  const [value, setValue] = useState(selected);
+  return (
+    <label>Player <select name="user_id" value={value} onChange={(e) => setValue(e.target.value)}
+      className="w-full rounded bg-surface p-1">
+      <option value="">All</option>
+      {value && !users[Number(value)] && <option value={value}>Player unavailable</option>}
+      {Object.values(users).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+    </select></label>
   );
 }
 

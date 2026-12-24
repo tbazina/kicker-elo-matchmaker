@@ -81,7 +81,7 @@ export default function Slot({
       {...drag.attributes}
       className={`relative flex w-full flex-col items-center gap-1 rounded-2xl border p-2 text-ink backdrop-blur-md transition-colors ${containerClasses} ${user ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}
     >
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-pitch">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-ink">
         {POSITION_LABEL[slotKey]}
       </div>
       {user ? (

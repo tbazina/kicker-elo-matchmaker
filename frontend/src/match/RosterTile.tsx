@@ -29,7 +29,7 @@ export default function RosterTile({
     : armedTarget
       ? 'ring-2 ring-accent shadow-md active:scale-[0.97]'
       : inLineup
-        ? 'ring-1 ring-line opacity-40'
+        ? 'ring-1 ring-ink2'
         : 'ring-1 ring-line active:ring-pitch active:bg-paper active:shadow-md';
 
   return (
@@ -44,6 +44,7 @@ export default function RosterTile({
     >
       <Avatar user={user} size="md" />
       <div className="max-w-[64px] truncate text-[11px] leading-tight">{user.name}</div>
+      {inLineup && <span className="text-[10px] leading-tight text-ink2">In line-up</span>}
     </button>
   );
 }

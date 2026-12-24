@@ -88,6 +88,12 @@ test('office manual scoring over LAN HTTP and automatic queue in both modes', as
     }
     await page.getByRole('button', { name: 'Pause queue' }).click();
     await expect(page.getByRole('button', { name: 'Start queue' })).toBeVisible();
+    if (mode === 'doubles') {
+      await page.route(/\/api\/users$/, (route) => route.fulfill({ status: 503 }));
+      await page.reload();
+      await expect(page.getByRole('article').getByText(/Office player/)).toHaveCount(4);
+      await expect(page.getByText('Could not load the player list.')).toBeVisible({ timeout: 15000 });
+    }
     const response = responseTo(page, /\/api\/play\/assignments\/\d+\/result$/);
     await page.getByRole('button', { name: 'Save result' }).click();
     const scored = await response;
@@ -101,7 +107,7 @@ test('organizer scores and corrects a tournament result while another table play
   await page.goto('/');
   await login(page, 'Tournament admin');
   await page.getByRole('link', { name: 'Tournaments' }).click();
-  await page.getByLabel('Name', { exact: true }).fill('Browser Cup');
+  await page.getByLabel('Name', { exact: true }).fill('Browser Cup ' + 'Championship'.repeat(7));
   for (let n = 1; n <= 8; n++) {
     await page.getByRole('checkbox', { name: `Tournament player ${n}`, exact: true }).check();
   }
@@ -135,6 +141,28 @@ test('organizer scores and corrects a tournament result while another table play
 
   await table.getByLabel('Team 1 goals').fill('5');
   await table.getByLabel('Team 2 goals').fill('1');
+  await page.route(/\/api\/users$/, (route) => route.fulfill({ status: 503 }));
+  const boardPath = /\/api\/play$/;
+  await page.route(boardPath, async (route) => {
+    const response = await route.fetch();
+    const board = await response.json();
+    const first = board.assignments.find((game: { table_name: string }) => game.table_name === 'Table 1');
+    delete board.assignment_player_names[first.players[0].user_id];
+    await route.fulfill({ response, json: board });
+  });
+  await page.reload();
+  await expect(table.getByText('Could not confirm the line-up.')).toBeVisible();
+  await expect(table.getByRole('button', { name: 'Save result' })).toBeDisabled();
+  await expect(table.getByLabel('Team 2 goals')).toHaveValue('1');
+  const second = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Table 2', exact: true }) });
+  await expect(second.getByText(/Tournament player/)).toHaveCount(4);
+  await second.getByLabel('Team 1 goals').fill('5');
+  await second.getByLabel('Team 2 goals').fill('2');
+  await expect(second.getByRole('button', { name: 'Save result' })).toBeEnabled();
+  await page.unroute(boardPath);
+  await table.getByRole('button', { name: 'Try again' }).click();
+  await expect(table.getByText(/Tournament player/)).toHaveCount(4);
+  await expect(table.getByLabel('Team 2 goals')).toHaveValue('1');
   const posting = responseTo(page, /\/api\/play\/assignments\/\d+\/result$/);
   await table.getByRole('button', { name: 'Save result' }).click();
   expect((await posting).status()).toBe(200);
@@ -142,7 +170,27 @@ test('organizer scores and corrects a tournament result while another table play
     has: page.getByRole('heading', { name: 'Table 2', exact: true }),
   });
   await expect(otherTable.getByLabel('Team 1 goals')).toBeVisible();
+  await page.unroute(/\/api\/users$/);
   await page.getByRole('link', { name: 'Results' }).click();
+  const team = page.getByRole('group', { name: 'Team 1, winner' });
+  const firstProfile = team.getByRole('link', { name: /Tournament player/ }).first();
+  await expect(firstProfile).toBeVisible();
+  const longName = 'Tournament player ' + 'LongName'.repeat(12);
+  const profilePath = await firstProfile.getAttribute('href');
+  const playerId = profilePath!.split('/').pop();
+  expect((await page.request.patch(`/api/users/${playerId}`, { data: { name: longName } })).ok()).toBe(true);
+  await page.reload();
+  await expect(team.getByText(longName, { exact: true })).toBeVisible();
+  for (const width of [320, 390, 430, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const scroller = page.locator('main > div.overflow-y-auto');
+    expect(await scroller.evaluate((el) => el.scrollWidth)).toBe(width >= 768 ? 768 : width);
+    await expect(team.getByText('+', { exact: false }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Correct' })).toBeInViewport();
+  }
+  await firstProfile.click();
+  await expect(page).toHaveURL(/\/stats\/users\/\d+/);
+  await page.goBack();
   await page.getByRole('button', { name: 'Correct' }).click();
   await page.getByLabel('Team 2 goals').fill('2');
   await page.getByLabel('Reason').fill('Correct the final score');
@@ -250,4 +298,96 @@ test('British English controls on a differently configured device', async ({ pag
   await page.getByPlaceholder('New password').fill('new-browser-password');
   await page.getByRole('button', { name: 'Save password' }).click();
   await expect(page.getByText('Password saved.', { exact: true })).toBeVisible();
+});
+
+test.describe('history date and URL filters', () => {
+  test.use({ timezoneId: 'Europe/London' });
+
+  test('preserves filters through navigation and rejects invalid date links', async ({ page }) => {
+    await page.goto('/stats/games');
+    await login(page, 'Office admin');
+    const users = await (await page.request.get('/api/users')).json();
+    const player = users.find((user: { name: string }) => user.name === 'Office player 1');
+    await page.goto(`/stats/games?event_id=1&page=2&mode=doubles&user_id=${player.id}&table=Table+1&after=2026-03-29&before=2026-03-30`);
+    await expect(page.getByRole('combobox', { name: 'Player', exact: true })).toHaveValue(String(player.id));
+    await expect(page.getByLabel('From', { exact: true })).toHaveValue('29/03/2026');
+    await page.getByLabel('Table', { exact: true }).fill('Unsubmitted table');
+    const filtered = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/matches' && !url.searchParams.has('event_id')
+        && url.searchParams.get('table') === 'Table 1';
+    });
+    await page.getByRole('link', { name: 'All Tournaments' }).click();
+    const query = new URL((await filtered).url()).searchParams;
+    expect(Object.fromEntries(query)).toMatchObject({
+      user_id: String(player.id), mode: 'doubles', offset: '0',
+      after: '2026-03-29T00:00:00.000Z', before: '2026-03-29T23:00:00.000Z',
+    });
+    await expect(page.getByLabel('Table', { exact: true })).toHaveValue('Unsubmitted table');
+    await page.goBack();
+    await expect(page.getByRole('link', { name: 'All Tournaments' })).toBeVisible();
+    await page.goForward();
+    await expect(page.getByRole('link', { name: 'All Tournaments' })).toBeHidden();
+    await page.getByLabel('Before', { exact: true }).fill('29/03/2026');
+    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText('Before must be later than From.');
+
+    let requested = false;
+    await page.route(/\/api\/matches\?/, (route) => {
+      requested = true;
+      return route.continue();
+    });
+    await page.goto('/stats/games?after=2026-02-31&table=Table+1&page=2');
+    await expect(page.getByRole('alert')).toContainText('Invalid date filter');
+    expect(requested).toBe(false);
+    await page.getByRole('button', { name: 'Clear dates' }).click();
+    await expect(page).toHaveURL(/games\?table=Table\+1$/);
+    await expect(page.getByLabel('From', { exact: true })).toHaveValue('');
+    await expect.poll(() => requested).toBe(true);
+  });
+});
+
+test('line-up text and keyboard focus are readable in both themes', async ({ page }) => {
+  await page.goto('/');
+  await login(page, 'Office admin');
+  const player = page.getByRole('button').filter({ has: page.getByText('Office player 1', { exact: true }) });
+  await player.click();
+  const selected = player.filter({ hasText: 'In line-up' });
+  const state = selected.getByText('In line-up', { exact: true });
+  const initials = selected.getByText('O1', { exact: true });
+  const role = page.getByText('Attacker', { exact: true }).first();
+
+  for (const theme of ['Light', 'Dark']) {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog');
+    await settings.getByRole('button', { name: theme, exact: true }).click();
+    await settings.getByRole('button', { name: 'Close', exact: true }).click();
+    for (const label of [initials, state, role]) {
+      await expect(label).toBeVisible();
+      await expect.poll(() => label.evaluate((element) => {
+        const channels = (color: string) => color.match(/[\d.]+/g)!.map(Number);
+        const luminance = (rgb: number[]) => rgb.slice(0, 3).reduce((sum, channel, index) => {
+          const s = channel / 255;
+          return sum + [0.2126, 0.7152, 0.0722][index] *
+            (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+        }, 0);
+        const layers: number[][] = [];
+        for (let node: Element | null = element; node; node = node.parentElement) {
+          const style = getComputedStyle(node);
+          if (Number(style.opacity) < 1) return 0;
+          layers.push(channels(style.backgroundColor));
+          if ((layers.at(-1)![3] ?? 1) === 1) break;
+        }
+        const background = layers.reverse().reduce((under, [r, g, b, alpha = 1]) =>
+          [r, g, b].map((c, i) => c * alpha + under[i] * (1 - alpha)), [255, 255, 255]);
+        const values = [luminance(channels(getComputedStyle(element).color)), luminance(background)];
+        return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
+      }), { message: `${theme} theme: ${await label.textContent()}` }).toBeGreaterThanOrEqual(4.5);
+    }
+    await selected.focus();
+    await page.keyboard.press('Tab');
+    const focused = page.locator(':focus-visible');
+    await expect(focused).toHaveCSS('outline-style', 'solid');
+    await expect(focused).toHaveCSS('outline-width', '2px');
+  }
 });

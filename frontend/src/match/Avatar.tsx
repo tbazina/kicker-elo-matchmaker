@@ -41,7 +41,7 @@ export default function Avatar({
 
   return (
     <div
-      className={`${dim} flex items-center justify-center rounded-full font-semibold text-pitch ${className}`}
+      className={`${dim} flex items-center justify-center rounded-full font-semibold text-[#171717] ${className}`}
       style={{ background: hashColor(user.name) }}
     >
       {initials(user.name)}
