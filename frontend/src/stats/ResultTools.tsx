@@ -1,16 +1,19 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../api/client';
 import type { Match } from '../api/types';
 import Modal from '../components/Modal';
 
+type ImportPreview = { count: number; players: { name: string; user_id: number | null }[] };
+type Transfer = { type: 'export' } | { type: 'import'; content: unknown };
+
 const button = 'rounded-lg border border-line bg-surface px-3 py-2 text-sm disabled:opacity-50';
 
 export default function ResultTools({ correction, close }: { correction?: Match; close: () => void }) {
   const client = useQueryClient();
-  const [file, setFile] = useState<unknown>();
-  const [preview, setPreview] = useState<{ count: number; players: { name: string; user_id: number | null }[] }>();
+  const selection = useRef(0);
+  const [preview, setPreview] = useState<{ name: string; content: unknown; report: ImportPreview }>();
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState('');
   const sayError = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
@@ -22,9 +25,11 @@ export default function ResultTools({ correction, close }: { correction?: Match;
     onError: sayError,
   });
   const transfer = useMutation({
-    mutationFn: async (operation: 'export' | 'import') => {
-      if (operation === 'import') {
-        const result = await api.post<{ count: number; receipt: string }>('/api/results/import', file);
+    mutationFn: async (operation: Transfer) => {
+      if (operation.type === 'import') {
+        const result = await api.post<{ count: number; receipt: string }>(
+          '/api/results/import', operation.content,
+        );
         setReceipt(`${result.count} Spiele importiert.`);
         await refresh();
       } else {
@@ -58,25 +63,29 @@ export default function ResultTools({ correction, close }: { correction?: Match;
       <label className="block text-sm"><input type="checkbox" name="void" /> Ergebnis annullieren</label>
       <button className={button} disabled={save.isPending}>Speichern</button>
     </form> : <div className="space-y-3">
-      <button className={button} onClick={() => { setError(''); transfer.mutate('export'); }} disabled={transfer.isPending}>JSON exportieren</button>
+      <button className={button} onClick={() => { setError(''); transfer.mutate({ type: 'export' }); }} disabled={transfer.isPending}>JSON exportieren</button>
       <label className="block">Ergebnisdatei <input type="file" accept=".json,application/json" className="w-full text-sm"
         disabled={transfer.isPending}
         onChange={async (e) => {
           const selected = e.target.files?.[0];
-          setFile(undefined); setPreview(undefined); setError(''); setReceipt('');
+          const current = ++selection.current;
+          setPreview(undefined); setError(''); setReceipt('');
           if (!selected) return;
           try {
             const content: unknown = JSON.parse(await selected.text());
-            const report = await api.post<NonNullable<typeof preview>>('/api/results/import/preview', content);
-            setFile(content); setPreview(report);
-          } catch (reason) { sayError(reason); }
+            if (current !== selection.current) return;
+            const report = await api.post<ImportPreview>('/api/results/import/preview', content);
+            if (current === selection.current) setPreview({ name: selected.name, content, report });
+          } catch (reason) {
+            if (current === selection.current) sayError(reason);
+          }
         }} /></label>
       {preview && <div>
-        <p>{preview.count} Spiele</p>
-        <ul className="max-h-40 overflow-auto text-sm">{preview.players.map((p) =>
+        <p>{preview.name} · {preview.report.count} Spiele</p>
+        <ul className="max-h-40 overflow-auto text-sm">{preview.report.players.map((p) =>
           <li key={p.name}>{p.name} · {p.user_id === null ? 'Neu' : 'Vorhanden'}</li>)}</ul>
         <button className={button} disabled={transfer.isPending || !!receipt}
-          onClick={() => { setError(''); transfer.mutate('import'); }}>Importieren</button>
+          onClick={() => { setError(''); transfer.mutate({ type: 'import', content: preview.content }); }}>Importieren</button>
       </div>}
       {receipt && <p role="status">{receipt}</p>}
     </div>}

@@ -1,4 +1,5 @@
 import hashlib
+from dataclasses import dataclass
 from datetime import UTC
 from typing import Annotated, Literal
 
@@ -13,12 +14,25 @@ from ..db import begin_write, get_db
 
 router = APIRouter(prefix="/api/results", tags=["results"])
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+PlayerKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+# Match SQLite NOCASE, which folds ASCII letters and preserves other distinct spellings.
+SQLITE_NOCASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 class PortablePlayer(BaseModel):
     name: Name
     team: Literal[1, 2]
     position: schemas.Position
+    player_key: PlayerKey | None = None
+
+    def identity(self, version: int) -> str:
+        if version == 2:
+            if self.player_key is None:
+                raise HTTPException(400, "Version 2 requires a player key for every player")
+            return self.player_key
+        if self.player_key is not None:
+            raise HTTPException(400, "Player keys require a version 2 file")
+        return self.name.casefold()
 
 
 class PortableMatch(BaseModel):
@@ -34,8 +48,14 @@ class PortableMatch(BaseModel):
 
 
 class ResultFile(BaseModel):
-    version: Literal[1]
+    version: Literal[1, 2]
     matches: list[PortableMatch] = Field(min_length=1, max_length=100000)
+
+
+@dataclass
+class ImportPlayer:
+    name: str
+    user_id: int | None
 
 
 @router.get("/export")
@@ -55,7 +75,7 @@ def export(
     )
     names = {u.id: u.name for u in db.scalars(select(m.User).where(m.User.organization_id == org))}
     return {
-        "version": 1,
+        "version": 2,
         "matches": [
             PortableMatch(
                 mode=g.mode,
@@ -67,7 +87,12 @@ def export(
                 event_name=g.event_name,
                 table_name=g.table_name,
                 players=[
-                    PortablePlayer(name=names[p.user_id], team=p.team, position=p.position)
+                    PortablePlayer(
+                        name=names[p.user_id],
+                        team=p.team,
+                        position=p.position,
+                        player_key=str(p.user_id),
+                    )
                     for p in sorted(g.players, key=lambda p: (p.team, p.position))
                 ],
             ).model_dump(mode="json")
@@ -76,7 +101,7 @@ def export(
     }
 
 
-def validate_file(db: Session, org: int, bundle: ResultFile):
+def validate_file(db: Session, org: int, bundle: ResultFile) -> dict[str, ImportPlayer]:
     if (
         db.scalar(select(m.Match.id).where(m.Match.organization_id == org).limit(1))
         or activity.active_assignments(db, org)
@@ -88,11 +113,11 @@ def validate_file(db: Session, org: int, bundle: ResultFile):
         )
     ):
         raise HTTPException(409, "Import requires an organization with no played or assigned games")
-    users: dict[str, list[m.User]] = {}
-    for u in db.scalars(select(m.User)):
-        users.setdefault(u.name.strip().casefold(), []).append(u)
-    mapping = {}
-    player_ids = {}
+    users = {u.name.translate(SQLITE_NOCASE): u for u in db.scalars(select(m.User))}
+    mapping: dict[str, ImportPlayer] = {}
+    source_names: dict[str, str] = {}
+    name_owners: dict[str, str] = {}
+    player_ids: dict[str, int] = {}
     events = {}
     for i, game in enumerate(bundle.matches, 1):
         try:
@@ -105,17 +130,25 @@ def validate_file(db: Session, org: int, bundle: ResultFile):
             results.validate_score(game.goals_to_win, game.team1_score, game.team2_score)
             players = []
             for player in game.players:
-                key = player.name.casefold()
-                candidates = users.get(key, [])
-                if len(candidates) > 1 or any(
-                    u.organization_id != org or u.deleted_at is not None for u in candidates
+                key = player.identity(bundle.version)
+                name_key = player.name.translate(SQLITE_NOCASE)
+                if (
+                    source_names.setdefault(key, name_key) != name_key
+                    or name_owners.setdefault(name_key, key) != key
                 ):
+                    raise HTTPException(400, f"Ambiguous player identity: {player.name}")
+                candidate = users.get(name_key)
+                if candidate and (candidate.organization_id != org or candidate.deleted_at):
                     raise HTTPException(
                         409, f"Player name conflicts with the roster: {player.name}"
                     )
-                row = mapping.setdefault(key, dict(name=player.name, user_id=None))
-                if candidates:
-                    row["name"], row["user_id"] = candidates[0].name, candidates[0].id
+                mapping.setdefault(
+                    key,
+                    ImportPlayer(
+                        candidate.name if candidate else player.name,
+                        candidate.id if candidate else None,
+                    ),
+                )
                 players.append(
                     schemas.MatchPlayerIn(
                         user_id=player_ids.setdefault(key, len(player_ids) + 1),
@@ -147,23 +180,33 @@ def import_results(
     db: Session = Depends(get_db),
 ):
     begin_write(db)
-    digest = hashlib.sha256(bundle.model_dump_json().encode()).hexdigest()
+    if bundle.version == 1:
+        # Keep the canonical representation used by existing version 1 receipts.
+        for game in bundle.matches:
+            for player in game.players:
+                player.identity(bundle.version)
+        receipt_data = bundle.model_dump_json(
+            exclude={"matches": {"__all__": {"players": {"__all__": {"player_key"}}}}}
+        )
+    else:
+        receipt_data = bundle.model_dump_json()
+    digest = hashlib.sha256(receipt_data.encode()).hexdigest()
     receipt = db.get(m.ImportReceipt, org)
     if receipt and receipt.digest == digest:
         return dict(count=receipt.count, receipt=receipt.digest)
     mapping = validate_file(db, org, bundle)
     for row in mapping.values():
-        if row["user_id"] is None:
-            user = m.User(name=row["name"], organization_id=org)
+        if row.user_id is None:
+            user = m.User(name=row.name, organization_id=org)
             db.add(user)
             db.flush()
-            row["user_id"] = user.id
+            row.user_id = user.id
     events: dict[str, m.Tournament] = {}
     entrants: set[tuple[int, int]] = set()
     for game in sorted(bundle.matches, key=lambda game: game.created_at):
         players = [
             schemas.MatchPlayerIn(
-                user_id=mapping[p.name.casefold()]["user_id"],
+                user_id=mapping[p.identity(bundle.version)].user_id,
                 position=p.position,
                 team=p.team,
             )

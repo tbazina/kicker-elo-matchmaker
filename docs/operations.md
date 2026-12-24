@@ -20,6 +20,10 @@ npm run dev
 
 Open the URL Vite prints. The bootstrap command prompts for the initial password. Add player accounts or passwordless roster entries from the admin screen. The dev helper `./run` is optional and uses Firejail.
 
+## Browser tests
+
+With the Python and frontend lockfiles installed, run `npx playwright install chromium` and `npm run test:e2e` from `frontend`. The tests start a production frontend build on port 4173 and a fresh backend on port 8000, so stop any development server on those ports first. They exercise manual scoring through a local HTTP hostname, queued play, organizer scoring, and import.
+
 ## Fresh deployment
 
 Build the frontend with `npm ci` and `npm run build`. Serve its build output with SPA fallback and proxy `/api` to the backend on the same origin. On a single application host, create writable storage for the SQLite file and avatars. Set `KICKER_DATABASE_URL` to the SQLite URL for a fresh database, set `KICKER_STORAGE_DIR`, set a unique `KICKER_SECRET_KEY`, set `KICKER_PUBLIC_BASE_URL` to the deployment origin, and enable `KICKER_COOKIE_SECURE` for HTTPS. If the frontend uses a separate origin, configure `KICKER_CORS_ORIGINS` to match it.
@@ -34,6 +38,6 @@ The office queue uses `Table 1`. Include that exact table name in a tournament i
 
 ## Results transfer
 
-From the results page, an organizer can export JSON or choose a JSON file for an import preview. Check the names and game count, then confirm. The destination must have no results or active assignments. Names match active roster players case-insensitively. New names become passwordless roster entries. A retry of the same committed file returns the original receipt.
+From the results page, an organizer can export JSON or choose a JSON file for an import preview. Check the names and game count, then confirm. The destination must have no results or active assignments. Version 2 files identify people by source-scoped player keys, then match their names to the destination roster using SQLite name rules. For example, ASCII case differences match, and Šime and šime remain separate. New names become passwordless roster entries. A retry of the same committed file returns the original receipt.
 
-The version 1 file has a top-level `version` and a `matches` array. Put matches in their original order when timestamps tie. Every match has `mode`, `goals_to_win`, `team1_score`, `team2_score`, a timezone-qualified `created_at`, and `players`. A player entry contains `name`, `team` (1 or 2), and `position` (`singles`, `attacker`, or `defender`). A `singles` game has one player per team. A `doubles` game has an attacker and defender per team. Optional `table_name`, `event_name`, and `event_key` identify the setting. Use the same event key and name for games in the same doubles tournament. Score imports rebuild Elo using the destination formula. Do not put accounts, passwords, tokens, or avatar files in a results bundle.
+The version 2 file has a top-level `version` and a `matches` array. Put matches in their original order when timestamps tie. Every match has `mode`, `goals_to_win`, `team1_score`, `team2_score`, a timezone-qualified `created_at`, and `players`. A player entry contains a stable `player_key` unique within the export, `name`, `team` (1 or 2), and `position` (`singles`, `attacker`, or `defender`). A `singles` game has one player per team. A `doubles` game has an attacker and defender per team. Optional `table_name`, `event_name`, and `event_key` identify the setting. Use the same event key and name for games in the same doubles tournament. Use the same player key for each appearance of a player in the export. Version 1 name-only files are accepted when names identify players unambiguously. Score imports rebuild Elo using the destination formula. Do not put accounts, passwords, tokens, or avatar files in a results bundle.

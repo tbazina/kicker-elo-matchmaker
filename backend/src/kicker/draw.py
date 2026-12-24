@@ -2,7 +2,24 @@ from collections import Counter
 from itertools import combinations, product
 from random import Random
 
+import networkx as nx
+
 from .elo import DoublesLineup, PlayerRatings
+
+
+def _best_roles(
+    first: tuple[int, int],
+    second: tuple[int, int],
+    ratings: dict[int, PlayerRatings],
+    rng: Random,
+) -> tuple[DoublesLineup, int]:
+    lineups = [
+        DoublesLineup(*(ratings[p] for p in (*left, *right)))
+        for left, right in product((first, first[::-1]), (second, second[::-1]))
+    ]
+    rng.shuffle(lineups)
+    best = min(lineups, key=lambda g: abs(g.team1_rating - g.team2_rating))
+    return best, round(abs(best.team1_rating - best.team2_rating) * 1000)
 
 
 def lineups(
@@ -10,23 +27,39 @@ def lineups(
     ratings: dict[int, PlayerRatings],
     rng: Random,
 ) -> list[list[dict]]:
-    """Draw partners uniformly, then choose close opponents and playing roles."""
+    """Draw partners uniformly and minimize the worst opponent gap, then the total gap."""
     player_ids = selected.copy()
     rng.shuffle(player_ids)
     pairs = list(zip(player_ids[::2], player_ids[1::2], strict=True))
+    if not pairs:
+        return []
+    edges = list(combinations(range(len(pairs)), 2))
+    rng.shuffle(edges)
+    options = {(i, j): _best_roles(pairs[i], pairs[j], ratings, rng) for i, j in edges}
+
+    def opponent_graph(max_gap: int, *, weighted: bool = False) -> nx.Graph:
+        graph = nx.Graph()
+        graph.add_nodes_from(range(len(pairs)))
+        for (i, j), (_, gap) in options.items():
+            if gap <= max_gap:
+                graph.add_edge(i, j, weight=gap if weighted else 1)
+        return graph
+
+    # Find the tightest Elo-gap limit that still allows every pair to play.
+    gaps = sorted({gap for _, gap in options.values()})
+    low, high = 0, len(gaps) - 1
+    while low < high:
+        middle = (low + high) // 2
+        feasible = nx.max_weight_matching(opponent_graph(gaps[middle]), maxcardinality=True)
+        if len(feasible) * 2 == len(pairs):
+            high = middle
+        else:
+            low = middle + 1
+    matching = nx.min_weight_matching(opponent_graph(gaps[low], weighted=True))
+
     games = []
-    while pairs:
-        options = [
-            (first, second, DoublesLineup(*(ratings[p] for p in (*left, *right))))
-            for first, second in combinations(range(len(pairs)), 2)
-            for left, right in product(
-                (pairs[first], pairs[first][::-1]), (pairs[second], pairs[second][::-1])
-            )
-        ]
-        rng.shuffle(options)
-        first, second, game = min(options, key=lambda x: abs(x[2].win_prob_team1() - 0.5))
-        pairs.pop(second)
-        pairs.pop(first)
+    for edge in sorted(tuple(sorted(edge)) for edge in matching):
+        game, _ = options[edge]
         games.append(
             [
                 {"user_id": player.user_id, "team": team, "position": position}
@@ -41,9 +74,13 @@ def lineups(
 
 
 def table_assignments(games: list[list[dict]], tables: list[str], visits: Counter, rng: Random):
-    available = tables.copy()
-    rng.shuffle(available)
-    for game in games:
-        table = min(available, key=lambda name: sum(visits[p["user_id"], name] for p in game))
-        available.remove(table)
-        yield table, game
+    """Minimize the total number of previous visits across all new table assignments."""
+    match_count = len(games)
+    edges = list(product(range(match_count), range(len(tables))))
+    rng.shuffle(edges)
+    graph = nx.Graph()
+    for game_index, table_index in edges:
+        cost = sum(visits[p["user_id"], tables[table_index]] for p in games[game_index])
+        graph.add_edge(game_index, match_count + table_index, weight=cost)
+    for game_index, node in sorted(tuple(sorted(edge)) for edge in nx.min_weight_matching(graph)):
+        yield tables[node - match_count], games[game_index]

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -53,6 +53,11 @@ def create_match(
     return schemas.MatchOut.model_validate(match)
 
 
+def _utc_bound(value: datetime) -> datetime:
+    # Database timestamps are naive UTC. Preserve that interpretation for naive inputs.
+    return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo is not None else value
+
+
 @router.get("")
 def list_matches(
     actor: m.User | None = Depends(auth.public_or_user),
@@ -80,9 +85,9 @@ def list_matches(
     if user_id is not None:
         filters.append(m.Match.players.any(m.MatchPlayer.user_id == user_id))
     if after is not None:
-        filters.append(m.Match.created_at >= after)
+        filters.append(m.Match.created_at >= _utc_bound(after))
     if before is not None:
-        filters.append(m.Match.created_at < before)
+        filters.append(m.Match.created_at < _utc_bound(before))
     total = db.scalar(select(func.count()).select_from(m.Match).where(*filters)) or 0
     matches = db.scalars(
         select(m.Match)

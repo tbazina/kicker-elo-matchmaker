@@ -152,7 +152,7 @@ def _draw_tournament(db: Session, event: m.Tournament, occupied: list[m.Assignme
     ratings = {uid: results.ratings(users[uid]) for uid in selected}
     games = draw.lineups(selected, ratings, rng)
     audit = dict(
-        version=1,
+        version=2,
         seed=seed,
         selected=selected,
         available=[
@@ -220,5 +220,5 @@ def fill_tables(db: Session, org: int) -> None:
         office.mode,
         _get_goals_to_win(db, org),
         plays,
-        dict(version=1, selected=selected, seed=seed),
+        dict(version=2, selected=selected, seed=seed),
     )

@@ -145,3 +145,31 @@ def test_draw_uniformity_and_table_rotation():
         list(draw.table_assignments([game], ["Table 1", "Table 2"], visits, Random(0)))[0][0]
         == "Table 2"
     )
+
+
+def test_draw_minimizes_worst_opponent_gap_across_tables():
+    selected = list(range(8))
+    shuffled = selected.copy()
+    Random(0).shuffle(shuffled)
+    strengths = (1400, 1500, 1501, 1601)
+    ratings = {
+        uid: elo.PlayerRatings(uid, strength, strength, strength)
+        for i, strength in enumerate(strengths)
+        for uid in shuffled[2 * i : 2 * i + 2]
+    }
+    games = draw.lineups(selected, ratings, Random(0))
+    gaps = []
+    for game in games:
+        teams = [[p["user_id"] for p in game if p["team"] == side] for side in (1, 2)]
+        for team in teams:
+            assert any(set(team) == set(shuffled[i : i + 2]) for i in range(0, 8, 2))
+        means = [sum(ratings[uid].attacker for uid in team) / 2 for team in teams]
+        gaps.append(abs(means[0] - means[1]))
+    assert gaps == [100, 100]
+
+
+def test_draw_minimizes_table_repeats_across_full_batch():
+    games = [[{"user_id": uid} for uid in range(start, start + 4)] for start in (0, 4)]
+    visits = Counter({(0, "B"): 1, (4, "B"): 10})
+    assignment = list(draw.table_assignments(games, ["A", "B"], visits, Random(0)))
+    assert assignment == [("B", games[0]), ("A", games[1])]

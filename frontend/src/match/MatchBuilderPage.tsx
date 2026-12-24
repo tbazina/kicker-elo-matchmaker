@@ -411,7 +411,9 @@ export default function MatchBuilderPage() {
     if (!isSet || commit.isPending) return;
     const score = JSON.stringify([mode, players, effectiveGoalsToWin, team1Score, team2Score]);
     if (submission.current?.score !== score) {
-      submission.current = { score, key: crypto.randomUUID() };
+      const random = crypto.getRandomValues(new Uint32Array(4));
+      const key = Array.from(random, (part) => part.toString(16).padStart(8, '0')).join('');
+      submission.current = { score, key };
     }
     commit.mutate(
       {

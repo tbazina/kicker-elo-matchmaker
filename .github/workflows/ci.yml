@@ -40,5 +40,11 @@ jobs:
         run: npm ci
       - name: Typecheck
         run: npm run typecheck
-      - name: Build
-        run: npm run build
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+      - name: Install test browser
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests and production build
+        run: npm run test:e2e
