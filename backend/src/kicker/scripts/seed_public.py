@@ -1,4 +1,4 @@
-"""Seed the public-demo instance: 10 animal players + ~500 simulated games.
+"""Seed a local demo database: 10 animal players + ~500 simulated games.
 
 Tiger is the admin (gets the password you pass in); the other nine are
 password-less guests.
@@ -30,7 +30,8 @@ from .. import elo
 from ..auth import hash_password
 from ..config import get_settings
 from ..db import SessionLocal, engine
-from ..models import Base, Match, MatchPlayer, User
+from ..migrate import upgrade_database
+from ..models import Match, MatchPlayer, User
 
 ANIMAL_ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "animals"
 ADMIN_ANIMAL = "Tiger"
@@ -266,9 +267,6 @@ def _player_ratings(user: User) -> elo.PlayerRatings:
         attacker=user.rating_attacker,
         defender=user.rating_defender,
         singles=user.rating_singles,
-        games_attacker=user.games_attacker,
-        games_defender=user.games_defender,
-        games_singles=user.games_singles,
     )
 
 
@@ -289,13 +287,13 @@ def main(argv: list[str]) -> int:
 
     if len(args.admin_password) < 12:
         print(
-            "refusing weak admin password (<12 chars). This is a publicly reachable instance.",
+            "refusing weak admin password (<12 chars). This is an admin account.",
             file=sys.stderr,
         )
         return 2
 
     storage_dir = Path(get_settings().storage_dir)
-    Base.metadata.create_all(bind=engine)
+    upgrade_database(engine)
 
     with SessionLocal() as db:
         users_by_name = _upsert_animals(db, storage_dir, args.admin_password)

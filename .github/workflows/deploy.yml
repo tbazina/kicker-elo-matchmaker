@@ -1,10 +1,6 @@
 name: Deploy
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -13,64 +9,45 @@ concurrency:
 
 jobs:
   deploy:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     environment: production
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - name: kicker
-            path: /srv/kicker
-            service: kicker
-          - name: kicker-public
-            path: /srv/kicker-public
-            service: kicker-public
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy-kicker' }}
+      DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT || '/srv/kicker' }}
+      DEPLOY_SERVICE: ${{ vars.DEPLOY_SERVICE || 'kicker' }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-
       - name: Build frontend
         working-directory: frontend
         run: |
           npm ci
           npm run build
-
       - name: Configure SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          [[ "$DEPLOY_USER" =~ ^[a-zA-Z0-9_-]+$ && "$DEPLOY_HOST" =~ ^[a-zA-Z0-9.-]+$ ]]
+          [[ "$DEPLOY_ROOT" =~ ^/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]]
+          [[ "$DEPLOY_SERVICE" =~ ^[a-zA-Z0-9_.-]+$ && "$DEPLOY_SERVICE" != -* ]]
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
-
-      - name: Rsync backend
-        env:
-          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Sync application
         run: |
-          rsync -az --delete \
-            --exclude '.venv' --exclude '__pycache__' --exclude '*.db' \
-            --exclude '*.db-shm' --exclude '*.db-wal' \
-            --exclude 'tests' --exclude 'storage' \
-            backend/ "deploy-kicker@$SSH_HOST:${{ matrix.target.path }}/backend/"
-
-      - name: Rsync frontend build
-        env:
-          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          rsync -az --exclude='.env*' --exclude='storage/' --exclude='*.db*' \
+            --exclude='.venv/' --exclude='__pycache__/' --exclude='tests/' \
+            --exclude='.pytest_cache/' --exclude='.ruff_cache/' backend/ "$target:$DEPLOY_ROOT/backend/"
+          rsync -az --delete frontend/dist/ "$target:$DEPLOY_ROOT/frontend/dist/"
+      - name: Install dependencies and restart
         run: |
-          rsync -az --delete frontend/dist/ "deploy-kicker@$SSH_HOST:${{ matrix.target.path }}/frontend/dist/"
-
-      - name: Install backend deps and restart service
-        env:
-          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
-        run: |
-          ssh "deploy-kicker@$SSH_HOST" \
-            "cd ${{ matrix.target.path }}/backend && uv sync && sudo systemctl restart ${{ matrix.target.service }}"
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_ROOT/backend' && uv sync --locked --no-dev && sudo systemctl restart '$DEPLOY_SERVICE'"

@@ -68,7 +68,7 @@ def test_anon_cannot_create_user(public_client):
     assert r.status_code == 401
 
 
-def test_anon_cannot_delete_match(public_client, two_users):
+def test_anon_cannot_correct_match(public_client, two_users):
     a, b, c, d = two_users
     r = public_client.post(
         "/api/matches",
@@ -86,7 +86,15 @@ def test_anon_cannot_delete_match(public_client, two_users):
         },
     )
     match_id = r.json()["id"]
-    assert public_client.delete(f"/api/matches/{match_id}").status_code == 401
+    response = public_client.post(
+        f"/api/matches/{match_id}/corrections",
+        json={
+            "version": 1,
+            "void": True,
+            "reason": "Test",
+        },
+    )
+    assert response.status_code == 401
 
 
 def test_anon_can_read_stats(public_client):

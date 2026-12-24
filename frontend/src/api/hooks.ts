@@ -4,7 +4,6 @@ import { ApiError, api } from './client';
 import type {
   AppConfig,
   BalanceResult,
-  TwoVsOneBalanceResult,
   GlobalStats,
   LeaderboardMode,
   Match,
@@ -88,18 +87,6 @@ export const useDeleteUser = () => {
   });
 };
 
-export const useDeleteMatch = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: number) => api.delete<void>(`/api/matches/${id}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['matches'] });
-      qc.invalidateQueries({ queryKey: ['users'] });
-      qc.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-};
-
 export const useUpdateUser = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -169,15 +156,19 @@ export const usePasswordTokenLookup = (token: string | null) =>
   });
 
 export const useMatches = (
-  opts: { userId?: number; mode?: Mode; limit?: number; offset?: number } = {},
+  opts: { userId?: number; mode?: Mode; limit?: number; offset?: number; eventId?: number; table?: string; after?: string; before?: string } = {},
 ) => {
-  const { userId, mode, limit = 50, offset = 0 } = opts;
+  const { userId, mode, limit = 50, offset = 0, eventId, table, after, before } = opts;
   return useQuery({
-    queryKey: ['matches', { userId, mode, limit, offset }],
+    queryKey: ['matches', { userId, mode, limit, offset, eventId, table, after, before }],
     queryFn: () => {
       const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
       if (userId) qs.set('user_id', String(userId));
       if (mode) qs.set('mode', mode);
+      if (eventId) qs.set('event_id', String(eventId));
+      if (table) qs.set('table', table);
+      if (after) qs.set('after', after);
+      if (before) qs.set('before', before);
       return api.get<MatchList>(`/api/matches?${qs.toString()}`);
     },
     placeholderData: (prev) => prev,
@@ -193,6 +184,7 @@ export const useCreateMatch = () => {
       team1_score: number;
       team2_score: number;
       players: MatchPlayerInput[];
+      request_id: string;
     }) => api.post<Match>('/api/matches', vars),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['matches'] });
@@ -206,12 +198,6 @@ export const useBalance = () =>
   useMutation({
     mutationFn: (vars: { player_ids: number[] }) =>
       api.post<BalanceResult>('/api/balance', vars),
-  });
-
-export const useTwoVsOneBalance = () =>
-  useMutation({
-    mutationFn: (vars: { player_ids: number[] }) =>
-      api.post<TwoVsOneBalanceResult>('/api/balance/2v1', vars),
   });
 
 export const usePreview = () =>
@@ -230,7 +216,7 @@ export const useSettings = () =>
 export const useUpdateSettings = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { default_goals_to_win: number; twovone_penalty?: number }) =>
+    mutationFn: (vars: { default_goals_to_win: number }) =>
       api.put<Settings>('/api/settings', vars),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['settings'] }),
   });

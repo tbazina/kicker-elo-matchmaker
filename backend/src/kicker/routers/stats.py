@@ -65,7 +65,7 @@ def user_stats(
     stmt = (
         select(models.MatchPlayer)
         .join(models.Match)
-        .where(models.MatchPlayer.user_id == user_id)
+        .where(models.MatchPlayer.user_id == user_id, models.Match.voided.is_(False))
         .options(selectinload(models.MatchPlayer.match).selectinload(models.Match.players))
         .order_by(models.Match.created_at.asc())
     )
@@ -119,17 +119,20 @@ def global_stats(
 ):
     doubles = (
         db.query(models.Match)
-        .filter(models.Match.mode == "doubles", models.Match.organization_id == org_id)
+        .filter(
+            models.Match.mode == "doubles",
+            models.Match.organization_id == org_id,
+            models.Match.voided.is_(False),
+        )
         .count()
     )
     singles = (
         db.query(models.Match)
-        .filter(models.Match.mode == "singles", models.Match.organization_id == org_id)
-        .count()
-    )
-    twovone = (
-        db.query(models.Match)
-        .filter(models.Match.mode == "2v1", models.Match.organization_id == org_id)
+        .filter(
+            models.Match.mode == "singles",
+            models.Match.organization_id == org_id,
+            models.Match.voided.is_(False),
+        )
         .count()
     )
     active_users = (
@@ -143,9 +146,8 @@ def global_stats(
         .count()
     )
     return {
-        "total_matches": doubles + singles + twovone,
+        "total_matches": doubles + singles,
         "doubles_matches": doubles,
         "singles_matches": singles,
-        "twovone_matches": twovone,
         "active_players": active_users,
     }

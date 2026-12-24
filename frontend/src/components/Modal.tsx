@@ -28,13 +28,16 @@ export default function Modal({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         className="w-full max-w-md rounded-t-2xl bg-surface p-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] text-ink shadow-2xl ring-1 ring-line sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {title && (
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold">{title}</h2>
-            <button onClick={onClose} className="text-2xl leading-none text-ink2">
+            <button onClick={onClose} aria-label="Schließen" className="text-2xl leading-none text-ink2">
               ×
             </button>
           </div>

@@ -80,8 +80,6 @@ def _resolve_session_user(db: SASession, session_id: str | None) -> models.User 
     user = db.get(models.User, sess.user_id)
     if not user or user.deleted_at is not None:
         return None
-    sess.last_seen_at = now
-    db.commit()
     return user
 
 

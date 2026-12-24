@@ -102,7 +102,6 @@ export default function StatsPage() {
         <div className="grid shrink-0 grid-cols-4 gap-2 px-3 py-3 text-center text-xs">
           <Stat label="Spiele" value={globalQ.data.total_matches} to="/stats/games" />
           <Stat label="2v2" value={globalQ.data.doubles_matches} to="/stats/games?mode=doubles" />
-          <Stat label="2v1" value={globalQ.data.twovone_matches} to="/stats/games?mode=2v1" />
           <Stat label="1v1" value={globalQ.data.singles_matches} to="/stats/games?mode=singles" />
         </div>
       )}
@@ -666,7 +665,7 @@ function buildProgressionSeries(
 
   const relevant = matches
     .filter((m) =>
-      mode === 'singles' ? m.mode === 'singles' : m.mode === 'doubles' || m.mode === '2v1',
+      mode === 'singles' ? m.mode === 'singles' : m.mode === 'doubles',
     )
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 
@@ -712,7 +711,7 @@ function buildProgressionSeries(
 
 function buildDoublesAverageSeries(activePlayers: User[], matches: Match[]): ProgressionPoint[] {
   const relevant = matches
-    .filter((m) => m.mode === 'doubles' || m.mode === '2v1')
+    .filter((m) => m.mode === 'doubles')
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 
   const att: Record<string, number> = {};

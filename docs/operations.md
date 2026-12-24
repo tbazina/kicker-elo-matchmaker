@@ -1,0 +1,39 @@
+# Running Kicker
+
+## Development
+
+Use Python 3.12, uv, and Node 24. Run these in separate terminals.
+
+```sh
+cd backend
+mkdir -p storage
+uv sync --locked
+uv run --locked python -m kicker.bootstrap Admin
+uv run --locked uvicorn kicker.main:app --reload
+```
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the URL Vite prints. The bootstrap command prompts for the initial password. Add player accounts or passwordless roster entries from the admin screen. The dev helper `./run` is optional and uses Firejail.
+
+## Fresh deployment
+
+Build the frontend with `npm ci` and `npm run build`. Serve its build output with SPA fallback and proxy `/api` to the backend on the same origin. On a single application host, create writable storage for the SQLite file and avatars. Set `KICKER_DATABASE_URL` to the SQLite URL for a fresh database, set `KICKER_STORAGE_DIR`, set a unique `KICKER_SECRET_KEY`, set `KICKER_PUBLIC_BASE_URL` to the deployment origin, and enable `KICKER_COOKIE_SECURE` for HTTPS. If the frontend uses a separate origin, configure `KICKER_CORS_ORIGINS` to match it.
+
+With that environment loaded, run `uv sync --locked --no-dev` and `uv run --locked --no-dev python -m kicker.migrate`. Bootstrap the admin once, then start Uvicorn. The service and migration command use the same environment. Keep the environment file and storage outside build output. Take a consistent SQLite backup using SQLite's backup API or `.backup`, and back up the avatar directory separately. Use the results transfer feature for moving scores between installations.
+
+The manual GitHub Actions deployment uses the production environment. Provide `DEPLOY_HOST`, `DEPLOY_SSH_KEY`, and `DEPLOY_KNOWN_HOSTS` as secrets. Set the optional environment variables `DEPLOY_USER`, `DEPLOY_ROOT`, and `DEPLOY_SERVICE` in GitHub Actions. The default destination is `deploy-kicker` at `/srv/kicker` with service `kicker`. Provision the service, environment, and writable storage before deploying. Expose one service instance.
+
+## Shared tables
+
+The office queue uses `Table 1`. Include that exact table name in a tournament if it shares the physical office table. The app reserves that table for one game at a time. Tournament draws prefer tables players have used less when several are free. The next game can reuse the same table when it is the only one available.
+
+## Results transfer
+
+From the results page, an organizer can export JSON or choose a JSON file for an import preview. Check the names and game count, then confirm. The destination must have no results or active assignments. Names match active roster players case-insensitively. New names become passwordless roster entries. A retry of the same committed file returns the original receipt.
+
+The version 1 file has a top-level `version` and a `matches` array. Put matches in their original order when timestamps tie. Every match has `mode`, `goals_to_win`, `team1_score`, `team2_score`, a timezone-qualified `created_at`, and `players`. A player entry contains `name`, `team` (1 or 2), and `position` (`singles`, `attacker`, or `defender`). A `singles` game has one player per team. A `doubles` game has an attacker and defender per team. Optional `table_name`, `event_name`, and `event_key` identify the setting. Use the same event key and name for games in the same doubles tournament. Score imports rebuild Elo using the destination formula. Do not put accounts, passwords, tokens, or avatar files in a results bundle.

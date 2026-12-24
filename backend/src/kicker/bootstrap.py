@@ -1,22 +1,26 @@
 """Create the initial admin user.
 
-Usage: uv run python -m kicker.bootstrap <name> <password>
+Usage: uv run python -m kicker.bootstrap <name>
 """
 
+import getpass
 import sys
 
 from .auth import hash_password
 from .db import SessionLocal, engine
-from .models import Base, Organization, User
+from .migrate import upgrade_database
+from .models import Organization, User
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("usage: bootstrap <name> <password>", file=sys.stderr)
+    if len(argv) != 2 or not (name := argv[1].strip()) or len(name) > 128:
+        print("usage: bootstrap <name>", file=sys.stderr)
         return 2
-    _, name, password = argv
-    name = name.strip()
-    Base.metadata.create_all(bind=engine)
+    password = getpass.getpass("Initial admin password: ")
+    if len(password) < 12:
+        print("Choose a password with at least 12 characters.", file=sys.stderr)
+        return 2
+    upgrade_database(engine)
     with SessionLocal() as db:
         if db.get(Organization, 1) is None:
             db.add(Organization(id=1, name="Default"))

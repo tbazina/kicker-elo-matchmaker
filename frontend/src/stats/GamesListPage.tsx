@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
-import { api } from '../api/client';
-import { useCanManage, useDeleteMatch, useMatches, useUsersById } from '../api/hooks';
-import type { Match, MatchList, Mode, User } from '../api/types';
+import { useCanManage, useMatches, useUsersById } from '../api/hooks';
+import type { Match, Mode, User } from '../api/types';
+import ResultTools from './ResultTools';
 import MatchCard from '../match/MatchCard';
 import { SESSION_GAP_MS } from '../utils/session';
 
@@ -14,17 +14,22 @@ type Filter = 'all' | Mode;
 const FILTER_LABEL: Record<Filter, string> = {
   all: 'Alle',
   doubles: '2v2',
-  '2v1': '2v1',
   singles: '1v1',
 };
 
 function parseFilter(raw: string | null): Filter {
-  return raw === 'doubles' || raw === 'singles' || raw === '2v1' ? raw : 'all';
+  return raw === 'doubles' || raw === 'singles' ? raw : 'all';
 }
 
 function parsePage(raw: string | null): number {
   const n = Number(raw);
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
+}
+
+function dateFilter(value: string | null) {
+  if (!value) return undefined;
+  const date = new Date(value + 'T00:00:00');
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 export default function GamesListPage() {
@@ -34,26 +39,18 @@ export default function GamesListPage() {
 
   const canManage = useCanManage();
   const usersById = useUsersById();
+  const [correcting, setCorrecting] = useState<Match>();
+  const [transfer, setTransfer] = useState(false);
   const matchesQ = useMatches({
+    eventId: Number(params.get('event_id')) || undefined,
+    userId: Number(params.get('user_id')) || undefined,
+    table: params.get('table') || undefined,
+    after: dateFilter(params.get('after')),
+    before: dateFilter(params.get('before')),
     mode: filter === 'all' ? undefined : filter,
     limit: PAGE_SIZE,
     offset: (page - 1) * PAGE_SIZE,
   });
-  const latestQ = useMatches({ limit: 1 });
-  const latestMatchId = latestQ.data?.items?.[0]?.id ?? null;
-  const deleteMatch = useDeleteMatch();
-
-  async function downloadAllMatches() {
-    const data = await api.get<MatchList>('/api/matches?limit=100000&offset=0');
-    const blob = new Blob([JSON.stringify(data.items, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'matches.json';
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
   const total = matchesQ.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const items = matchesQ.data?.items ?? [];
@@ -85,10 +82,10 @@ export default function GamesListPage() {
           {canManage && (
             <button
               type="button"
-              onClick={downloadAllMatches}
+              onClick={() => setTransfer(true)}
               className="rounded-lg bg-surface px-2 py-1 text-xs text-ink2 ring-1 ring-line hover:bg-line"
             >
-              ↓ JSON
+              Import / Export
             </button>
           )}
           <span className="text-xs text-ink2 tabular-nums">{total}</span>
@@ -97,6 +94,27 @@ export default function GamesListPage() {
 
       <div className="px-3 pt-3">
         <FilterTabs filter={filter} onChange={setFilter} />
+        <form className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4" onSubmit={(e) => {
+          e.preventDefault();
+          const fields = new FormData(e.currentTarget);
+          const next = new URLSearchParams(params);
+          for (const field of ['user_id', 'table', 'after', 'before']) {
+            const value = String(fields.get(field) ?? '').trim();
+            if (value) next.set(field, value); else next.delete(field);
+          }
+          next.delete('page');
+          setParams(next, { replace: true });
+        }}>
+          <label>Spieler <select name="user_id" defaultValue={params.get('user_id') ?? ''} className="w-full rounded bg-surface p-1">
+            <option value="">Alle</option>
+            {Object.values(usersById).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select></label>
+          <label>Tisch <input name="table" defaultValue={params.get('table') ?? ''} className="w-full rounded bg-surface p-1" /></label>
+          <label>Ab <input type="date" name="after" defaultValue={params.get('after') ?? ''} className="w-full rounded bg-surface p-1" /></label>
+          <label>Vor <input type="date" name="before" defaultValue={params.get('before') ?? ''} className="w-full rounded bg-surface p-1" /></label>
+          <button className="rounded border border-line p-1">Filtern</button>
+          {params.has('event_id') && <Link className="rounded border border-line p-1 text-center" to="/stats/games">Alle Turniere</Link>}
+        </form>
       </div>
 
       <div className="flex-1 px-3 py-3">
@@ -108,12 +126,13 @@ export default function GamesListPage() {
           <SessionList
             items={items}
             usersById={usersById}
-            deletableId={canManage ? latestMatchId : null}
-            onDelete={(id) => deleteMatch.mutate(id)}
+            onCorrect={canManage ? setCorrecting : undefined}
           />
         )}
       </div>
 
+      {correcting && <ResultTools correction={correcting} close={() => setCorrecting(undefined)} />}
+      {transfer && <ResultTools close={() => setTransfer(false)} />}
       {totalPages > 1 && (
         <div className="sticky bottom-0 flex shrink-0 items-center justify-center gap-3 border-t border-line bg-paper px-3 py-2">
           <PagerButton disabled={page <= 1} onClick={() => setPage(page - 1)}>
@@ -134,7 +153,7 @@ export default function GamesListPage() {
 function FilterTabs({ filter, onChange }: { filter: Filter; onChange: (f: Filter) => void }) {
   return (
     <div className="flex rounded-full bg-surface p-0.5 text-xs ring-1 ring-line">
-      {(['all', 'doubles', '2v1', 'singles'] as Filter[]).map((f) => (
+      {(['all', 'doubles', 'singles'] as Filter[]).map((f) => (
         <button
           key={f}
           onClick={() => onChange(f)}
@@ -188,13 +207,11 @@ function groupIntoSessions(matches: Match[]): Match[][] {
 function SessionList({
   items,
   usersById,
-  deletableId,
-  onDelete,
+  onCorrect,
 }: {
   items: Match[];
   usersById: Record<number, User>;
-  deletableId: number | null;
-  onDelete: (id: number) => void;
+  onCorrect?: (match: Match) => void;
 }) {
   const sessions = useMemo(() => groupIntoSessions(items), [items]);
   return (
@@ -221,7 +238,7 @@ function SessionList({
                     match={m}
                     usersById={usersById}
                     date={formatDate(m.created_at)}
-                    onDelete={m.id === deletableId ? () => onDelete(m.id) : undefined}
+                    onCorrect={onCorrect ? () => onCorrect(m) : undefined}
                   />
                 </li>
               ))}

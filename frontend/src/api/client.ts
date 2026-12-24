@@ -50,8 +50,11 @@ async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = res.statusText;
     try {
-      const data = (await res.json()) as { detail?: string };
-      if (data.detail) detail = data.detail;
+      const data = (await res.json()) as { detail?: string | { loc: string[]; msg: string }[] };
+      if (typeof data.detail === 'string') detail = data.detail;
+      else if (data.detail?.length) {
+        detail = data.detail.map((item) => `${item.loc.slice(1).join('.')}: ${item.msg}`).join(' · ');
+      }
     } catch {
       // ignore
     }

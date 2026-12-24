@@ -1,7 +1,7 @@
 export type Role = 'admin' | 'moderator' | 'user';
-export type Mode = 'doubles' | 'singles' | '2v1';
+export type Mode = 'doubles' | 'singles';
 export type Position = 'attacker' | 'defender' | 'singles';
-export type InputPosition = Position | 'solo';
+export type InputPosition = Position;
 
 export interface User {
   id: number;
@@ -43,6 +43,10 @@ export interface Match {
   created_at: string;
   created_by_user_id: number | null;
   players: MatchPlayer[];
+  event_id: number | null;
+  event_name: string | null;
+  table_name: string | null;
+  version: number;
 }
 
 export interface MatchList {
@@ -69,18 +73,6 @@ export interface BalanceResult {
   alternatives: Lineup[];
 }
 
-export interface TwoVsOneLineup {
-  team1_attacker: number;
-  team1_defender: number;
-  solo: number;
-  win_prob_team1: number;
-}
-
-export interface TwoVsOneBalanceResult {
-  best: TwoVsOneLineup;
-  alternatives: TwoVsOneLineup[];
-}
-
 export interface PreviewOutcome {
   team1_score: number;
   team2_score: number;
@@ -94,7 +86,6 @@ export interface PreviewResult {
 
 export interface Settings {
   default_goals_to_win: number;
-  twovone_penalty: number;
 }
 
 export interface RatingHistoryPoint {
@@ -129,7 +120,6 @@ export interface GlobalStats {
   total_matches: number;
   doubles_matches: number;
   singles_matches: number;
-  twovone_matches: number;
   active_players: number;
 }
 

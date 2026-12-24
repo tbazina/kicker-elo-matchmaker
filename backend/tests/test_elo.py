@@ -4,23 +4,16 @@ import pytest
 
 from kicker.elo import (
     K_FACTOR,
-    PROVISIONAL_BONUS,
-    PROVISIONAL_GAMES,
     DoublesLineup,
     PlayerRatings,
     SinglesLineup,
-    TwoVsOneLineup,
     best_balanced_lineup,
-    best_balanced_twovone_lineup,
     compute_delta,
     doubles_deltas,
     enumerate_doubles_lineups,
-    enumerate_twovone_lineups,
     expected_score,
-    k_for_games,
     preview_outcomes,
     singles_deltas,
-    twovone_deltas,
 )
 
 
@@ -131,10 +124,10 @@ def test_preview_singles_only_two_players():
         assert set(per_user.keys()) == {1, 2}
 
 
-def test_delta_magnitude_bounded_by_k():
-    # |actual - expected| ≤ 1, so |delta| ≤ K.
+def test_delta_magnitude_bounded_by_margin_multiplier():
+    # A shutout can scale the win/loss residual up to 1.5 times.
     for ra, rb, sa, sb in [(1000, 1000, 5, 0), (1500, 800, 5, 4), (700, 1500, 5, 1)]:
-        assert abs(compute_delta(ra, rb, sa, sb)) <= K_FACTOR + 1e-9
+        assert abs(compute_delta(ra, rb, sa, sb)) <= 1.5 * K_FACTOR + 1e-9
 
 
 def test_zero_zero_is_safe_and_tie_at_equal_ratings_is_zero():
@@ -144,63 +137,13 @@ def test_zero_zero_is_safe_and_tie_at_equal_ratings_is_zero():
     assert compute_delta(1000, 1000, 5, 5) == pytest.approx(0.0)
 
 
-def test_underdog_gains_when_losing_close():
-    # 1900 vs 1500, underdog loses 4-5. Expected for the underdog is ~0.091,
-    # actual is 4/9 ≈ 0.444 → underdog gains rating despite losing.
-    delta_underdog = compute_delta(1500, 1900, 4, 5)
-    assert delta_underdog > 0
+def test_narrow_winner_gains_even_when_favored():
+    assert compute_delta(1900, 1500, 5, 4) > 0
+    assert compute_delta(1500, 1900, 4, 5) < 0
 
 
-def test_favorite_loses_when_barely_winning():
-    # 1900 vs 1500, favorite wins 5-4. Expected 0.909, actual 5/9 ≈ 0.556 →
-    # favorite drops rating because they were supposed to win by more.
-    delta_favorite = compute_delta(1900, 1500, 5, 4)
-    assert delta_favorite < 0
-
-
-def test_k_for_games_endpoints():
-    assert k_for_games(0) == pytest.approx(K_FACTOR + PROVISIONAL_BONUS)
-    assert k_for_games(PROVISIONAL_GAMES) == K_FACTOR
-    assert k_for_games(PROVISIONAL_GAMES * 5) == K_FACTOR
-    # Linear in between.
-    mid = k_for_games(PROVISIONAL_GAMES // 2)
-    assert mid == pytest.approx(K_FACTOR + PROVISIONAL_BONUS / 2)
-
-
-def test_rookie_singles_swing_is_larger_than_veteran():
-    rookie = PlayerRatings(
-        user_id=1,
-        attacker=1000,
-        defender=1000,
-        singles=1000,
-        games_attacker=0,
-        games_defender=0,
-        games_singles=0,
-    )
-    veteran = pr(2)  # defaults to established
-    deltas = singles_deltas(SinglesLineup(rookie, veteran), 5, 4)
-    rookie_delta = deltas[(1, "singles")]
-    veteran_delta = deltas[(2, "singles")]
-    # Same diff, scaled by K(0)=64 vs K(established)=32 → exactly 2x.
-    assert abs(rookie_delta) == pytest.approx(2 * abs(veteran_delta))
-
-
-def test_rookie_doubles_teammate_moves_more_than_veteran_teammate():
-    rookie = PlayerRatings(
-        user_id=1,
-        attacker=1000,
-        defender=1000,
-        singles=1000,
-        games_attacker=0,
-        games_defender=0,
-        games_singles=0,
-    )
-    vet_partner = pr(2)
-    vet_a = pr(3)
-    vet_b = pr(4)
-    deltas = doubles_deltas(DoublesLineup(rookie, vet_partner, vet_a, vet_b), 5, 4)
-    # Both team-1 players see the same diff sign; rookie's |delta| is 2x.
-    assert abs(deltas[(1, "attacker")]) == pytest.approx(2 * abs(deltas[(2, "defender")]))
+def test_margin_rewards_larger_wins():
+    assert compute_delta(1900, 1500, 5, 0) > compute_delta(1900, 1500, 5, 4)
 
 
 def test_underdog_still_loses_on_blowout():
@@ -222,70 +165,3 @@ def test_realistic_rating_progression():
         rb -= d
     assert ra > 1000 and rb < 1000
     assert ra + rb == pytest.approx(2000.0)  # exact zero-sum preserved
-
-
-# ---------------------------------------------------------------------------
-# 2v1 mode
-# ---------------------------------------------------------------------------
-
-
-def test_twovone_deltas_solo_gets_two_positions():
-    lineup = TwoVsOneLineup(pr(1), pr(2), pr(3), penalty=50.0)
-    deltas, _ = twovone_deltas(lineup, 5, 2)
-    assert (3, "attacker") in deltas
-    assert (3, "defender") in deltas
-    # Pair gets one entry each
-    assert (1, "attacker") in deltas
-    assert (2, "defender") in deltas
-
-
-def test_twovone_penalty_increases_when_pair_wins():
-    lineup = TwoVsOneLineup(pr(1), pr(2), pr(3), penalty=50.0)
-    _, penalty_delta = twovone_deltas(lineup, 5, 0)
-    assert penalty_delta > 0
-
-
-def test_twovone_penalty_decreases_when_solo_wins():
-    lineup = TwoVsOneLineup(pr(1), pr(2), pr(3), penalty=50.0)
-    _, penalty_delta = twovone_deltas(lineup, 0, 5)
-    assert penalty_delta < 0
-
-
-def test_twovone_is_zero_sum():
-    lineup = TwoVsOneLineup(pr(1), pr(2), pr(3), penalty=0.0)
-    for t1, t2 in [(5, 3), (5, 0), (0, 5), (2, 5)]:
-        deltas, _ = twovone_deltas(lineup, t1, t2)
-        assert sum(deltas.values()) == pytest.approx(0.0)
-
-
-def test_twovone_solo_total_delta_is_twice_a_pair_member():
-    # The solo covers both positions, so each of their ratings mirrors one
-    # pair member — total swing is double an individual opponent's.
-    lineup = TwoVsOneLineup(pr(1), pr(2), pr(3), penalty=0.0)
-    deltas, _ = twovone_deltas(lineup, 5, 3)
-    solo_total = abs(deltas[(3, "attacker")] + deltas[(3, "defender")])
-    pair_individual = abs(deltas[(1, "attacker")])
-    assert solo_total == pytest.approx(2 * pair_individual)
-
-
-def test_enumerate_twovone_lineups_count():
-    players = [pr(1), pr(2), pr(3)]
-    lineups = enumerate_twovone_lineups(players, 50.0)
-    assert len(lineups) == 6  # 3 solo choices × 2 pair orderings
-
-
-def test_best_balanced_twovone_lineup_is_fairest():
-    players = [pr(1, a=1200, d=1100), pr(2, a=900, d=1000), pr(3, a=1050, d=1050)]
-    best, alternatives = best_balanced_twovone_lineup(players, 50.0)
-    for alt in alternatives:
-        assert abs(best.win_prob_team1 - 0.5) <= abs(alt.win_prob_team1 - 0.5) + 1e-9
-
-
-def test_twovone_preview_outcomes():
-    lineup = TwoVsOneLineup(pr(1), pr(2), pr(3, a=1100, d=1100), penalty=50.0)
-    win_prob, outcomes = preview_outcomes(lineup, goals_to_win=5)
-    assert 0 < win_prob < 1
-    assert len(outcomes) == 10
-    for _, _, per_user in outcomes:
-        # Solo player aggregated into one entry
-        assert 3 in per_user

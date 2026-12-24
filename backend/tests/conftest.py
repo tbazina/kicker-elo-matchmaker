@@ -10,30 +10,30 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from kicker import db as db_module
 from kicker.auth import hash_password
 from kicker.main import create_app
-from kicker.models import Base, Organization, User
+from kicker.migrate import upgrade_database
+from kicker.models import Organization, User
 
 
 @pytest.fixture
-def engine():
+def engine(tmp_path):
     eng = create_engine(
-        "sqlite:///:memory:",
+        f"sqlite:///{tmp_path / 'test.db'}",
         connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
         future=True,
     )
 
     @event.listens_for(eng, "connect")
     def _fk(dbapi_conn, _):
         cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA foreign_keys=ON")
         cur.close()
 
-    Base.metadata.create_all(bind=eng)
+    upgrade_database(eng)
     # Ensure the Default organization exists for FK constraints.
     Session = sessionmaker(bind=eng)
     with Session() as s:

@@ -1,12 +1,15 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
+    UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -95,14 +98,22 @@ class Match(Base):
         ForeignKey("organizations.id", ondelete="RESTRICT"), default=1, index=True
     )
 
-    penalty_before: Mapped[float | None] = mapped_column(nullable=True)
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("tournaments.id"), index=True)
+    event_name: Mapped[str | None]
+    table_name: Mapped[str | None]
+    assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), unique=True)
+    request_id: Mapped[str | None] = mapped_column(String(80))
+    request_data: Mapped[dict | None] = mapped_column(JSON)
+    voided: Mapped[bool] = mapped_column(default=False)
+    version: Mapped[int] = mapped_column(default=1)
 
     players: Mapped[list["MatchPlayer"]] = relationship(
         back_populates="match", cascade="all, delete-orphan"
     )
 
     __table_args__ = (
-        CheckConstraint("mode IN ('doubles', 'singles', '2v1')", name="mode_valid"),
+        CheckConstraint("mode IN ('doubles', 'singles')", name="mode_valid"),
+        UniqueConstraint("organization_id", "request_id"),
         CheckConstraint("winner_team IN (1, 2)", name="winner_team_valid"),
     )
 
@@ -144,3 +155,91 @@ class Setting(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class Tournament(Base):
+    __tablename__ = "tournaments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    tables: Mapped[list[str]] = mapped_column(JSON)
+    goals: Mapped[int]
+    target: Mapped[int]
+    state: Mapped[str] = mapped_column(default="draft")
+
+
+class Entrant(Base):
+    __tablename__ = "entrants"
+
+    tournament_id: Mapped[int] = mapped_column(ForeignKey("tournaments.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    withdrawn: Mapped[bool] = mapped_column(default=False)
+    waiting_since: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class OfficeQueue(Base):
+    __tablename__ = "office_queues"
+
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=False)
+    mode: Mapped[str] = mapped_column(default="doubles")
+
+
+class QueueEntry(Base):
+    __tablename__ = "queue_entries"
+
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    waiting_since: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Assignment(Base):
+    __tablename__ = "assignments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    tournament_id: Mapped[int | None] = mapped_column(ForeignKey("tournaments.id"), index=True)
+    table_name: Mapped[str]
+    mode: Mapped[str]
+    goals: Mapped[int]
+    players: Mapped[list[dict]] = mapped_column(JSON)
+    draw: Mapped[dict] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(default=True)
+
+    __table_args__ = (
+        Index(
+            "ix_active_table",
+            "organization_id",
+            "table_name",
+            unique=True,
+            sqlite_where=text("active = 1"),
+        ),
+    )
+
+
+class ReservedPlayer(Base):
+    __tablename__ = "reserved_players"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id"), index=True)
+
+
+class ResultRevision(Base):
+    __tablename__ = "result_revisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    reason: Mapped[str]
+    before: Mapped[dict] = mapped_column(JSON)
+    after: Mapped[dict] = mapped_column(JSON)
+
+
+class ImportReceipt(Base):
+    __tablename__ = "import_receipts"
+
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    digest: Mapped[str]
+    count: Mapped[int]

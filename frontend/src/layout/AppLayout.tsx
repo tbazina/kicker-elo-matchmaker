@@ -35,7 +35,7 @@ export default function AppLayout({ user }: { user: User | null }) {
       <main className="flex-1 overflow-hidden">
         <Outlet />
       </main>
-      <nav className="flex border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
+      <nav className="flex flex-wrap border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
         <NavLink
           to="/"
           end
@@ -43,6 +43,10 @@ export default function AppLayout({ user }: { user: User | null }) {
         >
           Spiel
         </NavLink>
+        {user && <>
+          <NavLink to="/office" className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}>Warteliste</NavLink>
+          <NavLink to="/tournaments" className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}>Turniere</NavLink>
+        </>}
         <NavLink
           to="/stats"
           className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}

@@ -10,9 +10,9 @@ from PIL import Image, ImageOps
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import auth, models, schemas
+from .. import activity, auth, models, schemas
 from ..config import get_settings
-from ..db import get_db
+from ..db import begin_write, get_db
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -169,6 +169,7 @@ def delete_user(
     actor: models.User = Depends(auth.require_moderator_or_admin),
     db: Session = Depends(get_db),
 ) -> None:
+    begin_write(db)
     if actor.id == user_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot delete yourself")
     target = db.get(models.User, user_id)
@@ -178,8 +179,11 @@ def delete_user(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "Cannot delete users from other organizations"
         )
+    if db.get(models.ReservedPlayer, user_id):
+        raise HTTPException(409, "Finish or cancel the assigned match before removing this player")
     target.deleted_at = models.utcnow()
     db.query(models.Session).filter(models.Session.user_id == user_id).delete()
+    activity.fill_tables(db, target.organization_id)
     db.commit()
 
 

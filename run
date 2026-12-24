@@ -12,7 +12,7 @@ Usage: ./run [command]
 Commands:
   dev            Start backend + frontend dev servers (default)
   init-test-db   Seed the database with demo animals + simulated games
-  migrate        Run database migrations (e.g. add organizations)
+  migrate        Run database migrations
 
 Options:
   -h, --help     Show this help
@@ -86,12 +86,12 @@ cmd_dev() {
   echo "Installing frontend dependencies (sandboxed)…"
   firejail "${FJ_OPTS[@]}" -- \
     env PATH="$SANDBOX_PATH" UV_LINK_MODE=copy \
-    bash -c "cd '$ROOT/frontend' && '$NPM_BIN' install"
+    bash -c "cd '$ROOT/frontend' && '$NPM_BIN' ci"
 
   echo "Backend  → http://0.0.0.0:8000  (log: $LOGS/backend.log)"
   firejail "${FJ_OPTS[@]}" -- \
     env PATH="$SANDBOX_PATH" UV_LINK_MODE=copy \
-    bash -c "cd '$ROOT/backend' && '$UV_BIN' run uvicorn kicker.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src" \
+    bash -c "cd '$ROOT/backend' && '$UV_BIN' run --locked uvicorn kicker.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src" \
     > >(tee "$LOGS/backend.log") 2>&1 &
   PIDS+=($!)
 
@@ -114,7 +114,7 @@ cmd_init_test_db() {
 
   firejail "${FJ_OPTS[@]}" -- \
     env PATH="$SANDBOX_PATH" UV_LINK_MODE=copy \
-    bash -c "cd '$ROOT/backend' && '$UV_BIN' run python -m kicker.scripts.seed_public --admin-password-stdin"
+    bash -c "cd '$ROOT/backend' && '$UV_BIN' run --locked python -m kicker.scripts.seed_public --admin-password-stdin"
 }
 
 cmd_migrate() {
@@ -124,7 +124,7 @@ cmd_migrate() {
 
   firejail "${FJ_OPTS[@]}" -- \
     env PATH="$SANDBOX_PATH" UV_LINK_MODE=copy \
-    bash -c "cd '$ROOT/backend' && '$UV_BIN' run python -m kicker.scripts.migrate_orgs"
+    bash -c "cd '$ROOT/backend' && '$UV_BIN' run --locked python -m kicker.migrate"
 }
 
 # ── Dispatch ─────────────────────────────────────────────────────────
