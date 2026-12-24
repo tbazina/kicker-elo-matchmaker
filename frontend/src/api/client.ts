@@ -21,10 +21,10 @@ export function onOrgOverrideChange(cb: () => void): () => void {
   return () => orgOverrideListeners.delete(cb);
 }
 
-function applyOrgOverride(path: string): string {
-  if (orgOverride === null) return path;
+function applyOrgOverride(path: string, override = orgOverride): string {
+  if (override === null) return path;
   const sep = path.includes('?') ? '&' : '?';
-  return `${path}${sep}org_id=${orgOverride}`;
+  return `${path}${sep}org_id=${override}`;
 }
 
 async function fetchApi(path: string, options: RequestInit): Promise<Response> {
@@ -35,8 +35,8 @@ async function fetchApi(path: string, options: RequestInit): Promise<Response> {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetchApi(applyOrgOverride(path), {
+async function request<T>(method: string, path: string, body?: unknown, override = orgOverride): Promise<T> {
+  const res = await fetchApi(applyOrgOverride(path, override), {
     method,
     credentials: 'include',
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -73,10 +73,10 @@ async function handle<T>(res: Response): Promise<T> {
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>('GET', path),
-  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
+  get: <T>(path: string, override?: number | null) => request<T>('GET', path, undefined, override),
+  post: <T>(path: string, body?: unknown, override?: number | null) => request<T>('POST', path, body, override),
   postForm: <T>(path: string, form: FormData) => requestForm<T>('POST', path, form),
-  put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
+  put: <T>(path: string, body?: unknown, override?: number | null) => request<T>('PUT', path, body, override),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   delete: <T>(path: string) => request<T>('DELETE', path),
 };

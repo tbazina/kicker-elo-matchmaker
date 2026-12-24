@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import Modal from '../components/Modal';
-import { api, getOrgOverride } from '../api/client';
-import { useCanManage, useMe, useUsers } from '../api/hooks';
+import { api } from '../api/client';
+import { useCanManage, useOrganisationScope, useUsers } from '../api/hooks';
 import type { MatchPlayerInput, Mode } from '../api/types';
 
 interface Assignment {
@@ -44,10 +44,11 @@ const states: Record<string, string> = {
 };
 
 function usePlayMutation() {
+  const scope = useOrganisationScope();
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ method, path, body }: { method: 'post' | 'put'; path: string; body?: unknown }) =>
-      api[method](path, body),
+      api[method](path, body, scope.override),
     onSuccess: async () => {
       await Promise.all(['play', 'manual-status', 'matches', 'users', 'leaderboard', 'user-stats', 'global-stats'].map((key) =>
         client.invalidateQueries({ queryKey: [key] })));
@@ -151,34 +152,41 @@ function TableCard({ game, table, names, retry, allowed, draftKey, held, occupie
 }
 
 export default function PlayPage({ office = false }: { office?: boolean }) {
+  const scope = useOrganisationScope();
+  return <PlayBoard key={scope.key} office={office} scope={scope} />;
+}
+
+function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeof useOrganisationScope> }) {
   const roster = useUsers();
   const canManage = useCanManage();
-  const me = useMe().data;
-  const scope = me && `kicker:score:${me.id}:${getOrgOverride() ?? me.organization_id}:`;
-  const gameKey = (game?: Assignment) => game && scope ? `${scope}${game.id}` : undefined;
+  const draftPrefix = `kicker:score:${scope.key}:`;
+  const gameKey = (game?: Assignment) => game ? `${draftPrefix}${game.id}` : undefined;
   const [confirmClose, setConfirmClose] = useState(false);
   const action = usePlayMutation();
   const [eventId, setEventId] = useState<number>();
   const [selected, setSelected] = useState<number[]>([]);
   const board = useQuery({
-    queryKey: ['play', 'board'], queryFn: () => api.get<Board>('/api/play'), refetchInterval: 3000,
+    queryKey: ['play', 'board', scope.key],
+    queryFn: () => api.get<Board>('/api/play', scope.override),
+    refetchOnMount: 'always',
+    refetchInterval: 3000,
   });
   const currentId = eventId ?? board.data?.events[0]?.id;
   const event = useQuery({
-    queryKey: ['play', 'event', currentId],
-    queryFn: () => api.get<EventDetails>(`/api/play/events/${currentId}`),
+    queryKey: ['play', 'event', scope.key, currentId],
+    queryFn: () => api.get<EventDetails>(`/api/play/events/${currentId}`, scope.override),
     enabled: !office && currentId !== undefined,
     refetchInterval: 3000,
   });
   useEffect(() => {
-    if (!scope || !board.data || board.error) return;
+    if (!board.isFetchedAfterMount || !board.isSuccess || board.isFetching) return;
     try {
-      const active = new Set(board.data.assignments.map((game) => `${scope}${game.id}`));
+      const active = new Set(board.data.assignments.map((game) => `${draftPrefix}${game.id}`));
       for (const key of Object.keys(sessionStorage)) {
-        if (key.startsWith(scope) && !active.has(key)) sessionStorage.removeItem(key);
+        if (key.startsWith(draftPrefix) && !active.has(key)) sessionStorage.removeItem(key);
       }
     } catch {}
-  }, [scope, board.data, board.error]);
+  }, [draftPrefix, board.data, board.isFetchedAfterMount, board.isSuccess, board.isFetching]);
   if (board.error && !board.data) return <p role="alert" className="p-4">
     Could not load the table status. <button onClick={() => board.refetch()}>Try again</button>
   </p>;

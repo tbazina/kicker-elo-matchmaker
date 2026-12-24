@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 
 import { getOrgOverride, onOrgOverrideChange, setOrgOverride } from '../api/client';
@@ -12,8 +12,7 @@ export default function AppLayout({ user }: { user: User | null }) {
   const navInactive = 'text-ink2';
 
   const isAdmin = user?.role === 'admin';
-  const [override, setOverride] = useState(getOrgOverride());
-  useEffect(() => onOrgOverrideChange(() => setOverride(getOrgOverride())), []);
+  const override = useSyncExternalStore(onOrgOverrideChange, getOrgOverride);
   const orgsQ = useOrganizations(isAdmin ?? false);
   const overrideOrg = isAdmin && override ? orgsQ.data?.find((o) => o.id === override) : null;
 
@@ -25,7 +24,7 @@ export default function AppLayout({ user }: { user: User | null }) {
             Current organisation: <span className="font-semibold">{overrideOrg.name}</span>
           </span>
           <button
-            onClick={() => { setOrgOverride(null); window.location.reload(); }}
+            onClick={() => setOrgOverride(null)}
             className="rounded bg-white/20 px-2 py-0.5 font-medium hover:bg-white/30"
           >
             Back to my organisation

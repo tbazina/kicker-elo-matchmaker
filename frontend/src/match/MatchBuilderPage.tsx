@@ -12,7 +12,8 @@ import {
 } from '@dnd-kit/core';
 
 import { Link } from 'react-router-dom';
-import { ApiError, getOrgOverride } from '../api/client';
+import { useStore } from 'zustand';
+import { ApiError } from '../api/client';
 import {
   useBalance,
   useCanManage,
@@ -20,12 +21,12 @@ import {
   useMatches,
   useManualStatus,
   useMe,
+  useOrganisationScope,
   usePreview,
   useSettings,
   useUsers,
-  useUsersById,
 } from '../api/hooks';
-import type { Lineup, ManualScore, ManualStatus, MatchPlayerInput, Mode, User } from '../api/types';
+import type { Lineup, ManualStatus, MatchPlayerInput, Mode, User } from '../api/types';
 import Modal from '../components/Modal';
 import Avatar from './Avatar';
 import RosterTile from './RosterTile';
@@ -38,7 +39,8 @@ import {
   findSlotOfPlayer,
   isLineupComplete,
   slotsForMode,
-  useMatchStore,
+  getMatchStore,
+  type PendingScore,
 } from './store';
 
 function vibrate(ms: number) {
@@ -124,58 +126,37 @@ const tableMessages: Record<NonNullable<ManualStatus['blocked_by']>, string> = {
   queue_enabled: 'Pause the office queue before saving a manual game.',
 };
 
-type PendingScore = { score: ManualScore; names: Record<number, string> };
-
-const tabScores = new Map<string, PendingScore>();
-
-function readPendingScore(scope: string): PendingScore | undefined {
-  try {
-    const saved = sessionStorage.getItem(scope);
-    if (saved) return JSON.parse(saved);
-  } catch { /* Continue with the in-memory draft if storage is unavailable. */ }
-  return tabScores.get(scope);
-}
-
-function writePendingScore(scope: string, pending?: PendingScore) {
-  if (pending) tabScores.set(scope, pending);
-  else tabScores.delete(scope);
-  try {
-    if (pending) sessionStorage.setItem(scope, JSON.stringify(pending));
-    else sessionStorage.removeItem(scope);
-  } catch { /* The in-memory draft still survives navigation within the tab. */ }
-}
-
 export default function MatchBuilderPage() {
   const me = useMe();
-  const scope = `kicker:manual-score:${me.data?.id ?? 'guest'}:${getOrgOverride() ?? me.data?.organization_id ?? 1}`;
+  const scope = useOrganisationScope();
   if (me.isError) return <p role="alert" className="p-4">
     Could not confirm your session. <button onClick={() => me.refetch()}>Try again</button>
   </p>;
-  return <ManualGame key={scope} scope={scope} signedIn={Boolean(me.data)} />;
+  return <ManualGame key={scope.key} scope={scope} signedIn={Boolean(me.data)} />;
 }
 
-function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
+function ManualGame({ scope, signedIn }: {
+  scope: ReturnType<typeof useOrganisationScope>;
+  signedIn: boolean;
+}) {
   const status = useManualStatus(scope);
-  const [pending, setPending] = useState(() => readPendingScore(scope));
-  const [saveMessage, setSaveMessage] = useState('');
-  const mounted = useRef(false);
-  const sending = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+  const store = getMatchStore(scope.key);
+  const save = useStore(store, (s) => s.save);
+  const saving = save.kind === 'saving';
+  const pending = save.kind === 'saving' || save.kind === 'unconfirmed' ? save.draft : undefined;
+  const receiptId = save.kind === 'saved' || save.kind === 'rejected' ? save.draft.score.request_id : undefined;
   const usersQ = useUsers();
   const settingsQ = useSettings();
   const balance = useBalance();
   const canManage = useCanManage();
-  const mode = useMatchStore((s) => s.mode);
-  const slots = useMatchStore((s) => s.slots);
-  const setMode = useMatchStore((s) => s.setMode);
-  const togglePlayer = useMatchStore((s) => s.togglePlayer);
-  const place = useMatchStore((s) => s.place);
-  const unplace = useMatchStore((s) => s.unplace);
-  const swap = useMatchStore((s) => s.swap);
-  const setLineup = useMatchStore((s) => s.setLineup);
+  const mode = useStore(store, (s) => s.mode);
+  const slots = useStore(store, (s) => s.slots);
+  const setMode = useStore(store, (s) => s.setMode);
+  const togglePlayer = useStore(store, (s) => s.togglePlayer);
+  const place = useStore(store, (s) => s.place);
+  const unplace = useStore(store, (s) => s.unplace);
+  const swap = useStore(store, (s) => s.swap);
+  const setLineup = useStore(store, (s) => s.setLineup);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -190,7 +171,6 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
   }
   const [loserTeam, setLoserTeam] = useState<1 | 2 | null>(null);
   const [loserScore, setLoserScore] = useState<number | null>(null);
-  const [refreshKey, setRefreshKey] = useState(0);
   const [armed, setArmed] = useState<SlotKey | null>(null);
 
   const matchesQ = useMatches({ limit: 50 });
@@ -216,7 +196,15 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
 
   const effectiveGoalsToWin = goalsToWin ?? settingsQ.data?.default_goals_to_win ?? 5;
 
-  const usersById = useUsersById();
+  const usersById = useMemo(() =>
+    Object.fromEntries((usersQ.data ?? []).map((user) => [user.id, user])), [usersQ.data]);
+  const verifiedRoster = usersQ.isFetchedAfterMount && usersQ.isSuccess;
+  const [playerRemoved, setPlayerRemoved] = useState(false);
+  useEffect(() => {
+    if (!verifiedRoster) return;
+    if (Object.values(slots).some((id) => id !== null && !usersById[id])) setPlayerRemoved(true);
+    store.getState().retainPlayers(new Set(usersQ.data.map((user) => user.id)));
+  }, [store, slots, usersById, usersQ.data, verifiedRoster]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -271,6 +259,7 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
   }
 
   function onRosterTap(u: User) {
+    setPlayerRemoved(false);
     if (armed !== null) {
       lastInteractionRef.current = 'drag';
       place(armed, u.id);
@@ -351,7 +340,8 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [usersQ.data, matchesQ.data]);
 
-  const complete = isLineupComplete(slots, mode);
+  const complete = verifiedRoster && isLineupComplete(slots, mode) &&
+    slotsForMode(mode).every((slot) => Boolean(usersById[slots[slot]!]));
   const winProb = winProbTeam1(usersById, slots, mode);
   const team1Rating = teamRating(usersById, slots, 1, mode);
   const team2Rating = teamRating(usersById, slots, 2, mode);
@@ -379,7 +369,7 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
 
   // Auto-balance only after a tap (which doesn't choose a position). Dragging
   // a player to a specific slot is an explicit role assignment — leave it.
-  const lastInteractionRef = useRef<'tap' | 'drag'>('tap');
+  const lastInteractionRef = useRef<'tap' | 'drag'>('drag');
   const lastAutoBalancedIds = useRef<string>('');
   // Reset stale mutation state when (re-)mounting so a previous in-flight or
   // failed balance call doesn't leave the button stuck on "…".
@@ -422,20 +412,30 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
     .join('|');
 
   const preview = usePreview();
-  const commit = useCreateMatch();
-  const restoreScore = useRef<ManualScore>();
+  const commit = useCreateMatch(scope);
 
   useEffect(() => {
-    const restore = restoreScore.current;
-    restoreScore.current = undefined;
-    setLoserTeam(restore ? (restore.team1_score < restore.team2_score ? 1 : 2) : null);
-    setLoserScore(restore ? Math.min(restore.team1_score, restore.team2_score) : null);
-    preview.reset();
-    if (complete) {
-      preview.mutate({ mode, goals_to_win: effectiveGoalsToWin, players });
+    const current = store.getState().save;
+    if (current.kind === 'rejected' && current.restoreScore) {
+      const score = current.draft.score;
+      if (effectiveGoalsToWin !== score.goals_to_win) {
+        setGoalsToWinRaw(score.goals_to_win);
+        return;
+      }
+      store.getState().takeRejectedScore();
+      setLoserTeam(score.team1_score < score.team2_score ? 1 : 2);
+      setLoserScore(Math.min(score.team1_score, score.team2_score));
+      return;
     }
+    setLoserTeam(null);
+    setLoserScore(null);
+  }, [playersKey, effectiveGoalsToWin, receiptId, store]);
+
+  useEffect(() => {
+    preview.reset();
+    if (complete) preview.mutate({ mode, goals_to_win: effectiveGoalsToWin, players });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playersKey, effectiveGoalsToWin, mode, complete, refreshKey]);
+  }, [playersKey, effectiveGoalsToWin, mode, complete, receiptId]);
 
   function lookupTeamDelta(
     losingTeam: 1 | 2,
@@ -474,41 +474,25 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
         ? 'A selected player already has an assigned game.' : '';
 
   async function submit(draft: PendingScore) {
-    if (sending.current) return;
-    sending.current = true;
-    setSaveMessage('');
-    const { score } = draft;
-    let rejected = false;
-    try {
-      await commit.mutateAsync(score);
-    } catch (error) {
-      rejected = error instanceof ApiError && [400, 409, 422].includes(error.status);
-      if (!rejected) return;
-      void status.refetch();
-    } finally {
-      sending.current = false;
-    }
-    const stored = readPendingScore(scope);
-    if (stored && stored.score.request_id !== score.request_id) return;
-    writePendingScore(scope);
-    if (!mounted.current) return;
-    setPending(undefined);
+    const { beginSave, finishSave } = store.getState();
+    if (!beginSave(draft)) return;
     lastInteractionRef.current = 'drag';
-    setMode(score.mode);
-    setLineup(Object.fromEntries(score.players.map((player) => [
-      `team${player.team}.${player.position}`, player.user_id,
-    ])));
-    if (rejected) {
-      if (effectiveGoalsToWin !== score.goals_to_win) setGoalsToWinRaw(score.goals_to_win);
-      restoreScore.current = score;
-    } else {
-      setSaveMessage('Result saved.');
+    try {
+      await commit.mutateAsync(draft.score);
+      finishSave('saved');
+    } catch (error) {
+      const rejected = error instanceof ApiError && [400, 409, 422].includes(error.status);
+      finishSave(rejected ? 'rejected' : 'unconfirmed',
+        error instanceof Error ? error.message : 'Could not confirm the result. Try again.');
+      if (rejected) {
+        void status.refetch();
+        void usersQ.refetch();
+      }
     }
-    setRefreshKey((key) => key + 1);
   }
 
   function commitMatch() {
-    if (!complete || !isSet || !availability || conflict || pending || sending.current) return;
+    if (!complete || !isSet || !availability || conflict || pending) return;
     const random = crypto.getRandomValues(new Uint32Array(4));
     const draft: PendingScore = {
       score: {
@@ -521,8 +505,6 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
       },
       names: Object.fromEntries(players.map(({ user_id }) => [user_id, usersById[user_id]?.name])),
     };
-    writePendingScore(scope, draft);
-    setPending(draft);
     void submit(draft);
   }
 
@@ -544,15 +526,19 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
           {conflict}{signedIn && (blocker === 'queue_enabled' || blocker === 'office_game') &&
             <> <Link to="/office" className="underline">Open the queue</Link></>}
         </p>}
+        {!pending && usersQ.isError && <p role="alert">
+          Could not verify the player list. <button className="underline" onClick={() => usersQ.refetch()}>Try again</button>
+        </p>}
+        {!pending && playerRemoved && <p role="status">A selected player is no longer active. Fill the empty position to continue.</p>}
         {pending ? <section aria-label="Unconfirmed result" className="space-y-2 rounded-xl border border-line p-3 [overflow-wrap:anywhere]">
-          <h2 className="font-semibold">{commit.isPending ? 'Saving result …' : 'Score awaiting confirmation'}</h2>
+          <h2 className="font-semibold">{saving ? 'Saving result …' : 'Score awaiting confirmation'}</h2>
           {([1, 2] as const).map((team) => <p key={team}>
             Team {team} · {pending.score.players.filter((p) => p.team === team)
               .map((p) => `${pending.names[p.user_id] ?? 'Player unavailable'} (${p.position === 'singles' ? 'player' : p.position})`).join(', ')}
           </p>)}
           <p>Final score {pending.score.team1_score} : {pending.score.team2_score} · First to {pending.score.goals_to_win}</p>
           <button type="button" className="min-h-11 rounded-lg bg-pitch px-3 text-white disabled:opacity-50"
-            disabled={!availability || commit.isPending} onClick={() => void submit(pending)}>Retry save</button>
+            disabled={!availability || saving} onClick={() => void submit(pending)}>Retry save</button>
         </section> : compact ? <section className="grid gap-3" aria-label="Line-up">
           <div className="flex flex-wrap gap-2">
             <button type="button" className="min-h-11 rounded border border-line px-2 text-sm" onClick={() => setSettingsOpen(true)}>Settings</button>
@@ -589,7 +575,7 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
             : <p className="text-sm">{team1Score} : {team2Score}
               {loserTeam !== null && loserScore !== null && preview.data && ` · Elo ${Math.round(lookupTeamDelta(loserTeam, loserScore, 1) ?? 0)} / ${Math.round(lookupTeamDelta(loserTeam, loserScore, 2) ?? 0)}`}</p>}
           <button type="button" className="min-h-11 rounded-lg bg-pitch text-white disabled:opacity-50"
-            disabled={!complete || !isSet || !availability || !!conflict || commit.isPending} onClick={commitMatch}>Save</button>
+            disabled={!complete || !isSet || !availability || !!conflict || saving} onClick={commitMatch}>Save</button>
         </section> :
         <Pitch
           mode={mode}
@@ -620,16 +606,15 @@ function ManualGame({ scope, signedIn }: { scope: string; signedIn: boolean }) {
           isSet={isSet}
           team1Score={team1Score}
           team2Score={team2Score}
-          isCommitting={commit.isPending}
+          isCommitting={saving}
           canSave={Boolean(availability) && !conflict}
           onCommit={commitMatch}
         />}
 
-        {saveMessage && <p role="status">{saveMessage}</p>}
+        {save.kind === 'saved' && <p role="status">Result saved.</p>}
         {speechStatus && <p role="status">{speechStatus}</p>}
-        {commit.isError && `${commit.error.message}.` !== conflict && (
-          <p role="alert" className="text-sm text-ink">{commit.error.message}</p>
-        )}
+        {(save.kind === 'rejected' || save.kind === 'unconfirmed') &&
+          save.error && `${save.error}.` !== conflict && <p role="alert" className="text-sm text-ink">{save.error}</p>}
       </div>
 
       <button

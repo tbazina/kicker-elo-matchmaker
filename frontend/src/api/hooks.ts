@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, api } from './client';
+import { ApiError, api, getOrgOverride, onOrgOverrideChange, setOrgOverride } from './client';
 import type {
   AppConfig,
   BalanceResult,
@@ -43,12 +43,23 @@ export const useMe = () =>
     staleTime: 60_000,
   });
 
+export function useOrganisationScope() {
+  const { data: user } = useMe();
+  const selectedOrg = useSyncExternalStore(onOrgOverrideChange, getOrgOverride);
+  const override = user?.role === 'admin' ? selectedOrg : null;
+  const orgId = override ?? user?.organization_id ?? 1;
+  return { key: `${user?.id ?? 'guest'}:${orgId}`, override };
+}
+
 export const useLogin = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (vars: { name: string; password: string }) =>
       api.post<User>('/api/auth/login', vars),
-    onSuccess: (user) => qc.setQueryData(['me'], user),
+    onSuccess: (user) => {
+      setOrgOverride(null);
+      qc.setQueryData(['me'], user);
+    },
   });
 };
 
@@ -57,17 +68,20 @@ export const useLogout = () => {
   return useMutation({
     mutationFn: () => api.post<{ ok: boolean }>('/api/auth/logout'),
     onSuccess: () => {
+      setOrgOverride(null);
       qc.setQueryData(['me'], null);
       qc.invalidateQueries();
     },
   });
 };
 
-export const useUsers = () =>
-  useQuery({
-    queryKey: ['users'],
-    queryFn: () => api.get<User[]>('/api/users'),
+export function useUsers() {
+  const scope = useOrganisationScope();
+  return useQuery({
+    queryKey: ['users', scope.key],
+    queryFn: () => api.get<User[]>('/api/users', scope.override),
   });
+}
 
 export const useCreateUser = () => {
   const qc = useQueryClient();
@@ -160,9 +174,10 @@ export const usePasswordTokenLookup = (token: string | null) =>
 export const useMatches = (
   opts: { userId?: number; mode?: Mode; limit?: number; offset?: number; eventId?: number; table?: string; after?: string; before?: string; enabled?: boolean } = {},
 ) => {
+  const scope = useOrganisationScope();
   const { userId, mode, limit = 50, offset = 0, eventId, table, after, before } = opts;
   return useQuery({
-    queryKey: ['matches', { userId, mode, limit, offset, eventId, table, after, before }],
+    queryKey: ['matches', scope.key, { userId, mode, limit, offset, eventId, table, after, before }],
     queryFn: () => {
       const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
       if (userId) qs.set('user_id', String(userId));
@@ -171,25 +186,25 @@ export const useMatches = (
       if (table) qs.set('table', table);
       if (after) qs.set('after', after);
       if (before) qs.set('before', before);
-      return api.get<MatchList>(`/api/matches?${qs.toString()}`);
+      return api.get<MatchList>(`/api/matches?${qs.toString()}`, scope.override);
     },
     enabled: opts.enabled,
-    placeholderData: (prev) => prev,
+    placeholderData: (prev, previousQuery) => previousQuery?.queryKey[1] === scope.key ? prev : undefined,
   });
 };
 
-export const useManualStatus = (scope: string) =>
+export const useManualStatus = (scope: ReturnType<typeof useOrganisationScope>) =>
   useQuery({
-    queryKey: ['manual-status', scope],
-    queryFn: () => api.get<ManualStatus>('/api/matches/manual-status'),
+    queryKey: ['manual-status', scope.key],
+    queryFn: () => api.get<ManualStatus>('/api/matches/manual-status', scope.override),
     refetchInterval: 3000,
     retry: false,
   });
 
-export const useCreateMatch = () => {
+export const useCreateMatch = (scope: ReturnType<typeof useOrganisationScope>) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: ManualScore) => api.post<Match>('/api/matches', vars),
+    mutationFn: (vars: ManualScore) => api.post<Match>('/api/matches', vars, scope.override),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['matches'] });
       qc.invalidateQueries({ queryKey: ['users'] });
@@ -198,24 +213,30 @@ export const useCreateMatch = () => {
   });
 };
 
-export const useBalance = () =>
-  useMutation({
+export function useBalance() {
+  const scope = useOrganisationScope();
+  return useMutation({
     mutationFn: (vars: { player_ids: number[] }) =>
-      api.post<BalanceResult>('/api/balance', vars),
+      api.post<BalanceResult>('/api/balance', vars, scope.override),
   });
+}
 
-export const usePreview = () =>
-  useMutation({
+export function usePreview() {
+  const scope = useOrganisationScope();
+  return useMutation({
     mutationFn: (vars: { mode: Mode; goals_to_win: number; players: MatchPlayerInput[] }) =>
-      api.post<PreviewResult>('/api/preview', vars),
+      api.post<PreviewResult>('/api/preview', vars, scope.override),
   });
+}
 
-export const useSettings = () =>
-  useQuery({
-    queryKey: ['settings'],
-    queryFn: () => api.get<Settings>('/api/settings'),
+export function useSettings() {
+  const scope = useOrganisationScope();
+  return useQuery({
+    queryKey: ['settings', scope.key],
+    queryFn: () => api.get<Settings>('/api/settings', scope.override),
     refetchOnWindowFocus: true,
   });
+}
 
 export const useUpdateSettings = () => {
   const qc = useQueryClient();
@@ -226,23 +247,29 @@ export const useUpdateSettings = () => {
   });
 };
 
-export const useLeaderboard = (mode: LeaderboardMode) =>
-  useQuery({
-    queryKey: ['leaderboard', mode],
-    queryFn: () => api.get<User[]>(`/api/stats/leaderboard?mode=${mode}`),
+export function useLeaderboard(mode: LeaderboardMode) {
+  const scope = useOrganisationScope();
+  return useQuery({
+    queryKey: ['leaderboard', scope.key, mode],
+    queryFn: () => api.get<User[]>(`/api/stats/leaderboard?mode=${mode}`, scope.override),
   });
+}
 
-export const useUserStats = (userId: number) =>
-  useQuery({
-    queryKey: ['user-stats', userId],
-    queryFn: () => api.get<UserStats>(`/api/stats/users/${userId}`),
+export function useUserStats(userId: number) {
+  const scope = useOrganisationScope();
+  return useQuery({
+    queryKey: ['user-stats', scope.key, userId],
+    queryFn: () => api.get<UserStats>(`/api/stats/users/${userId}`, scope.override),
   });
+}
 
-export const useGlobalStats = () =>
-  useQuery({
-    queryKey: ['global-stats'],
-    queryFn: () => api.get<GlobalStats>('/api/stats/global'),
+export function useGlobalStats() {
+  const scope = useOrganisationScope();
+  return useQuery({
+    queryKey: ['global-stats', scope.key],
+    queryFn: () => api.get<GlobalStats>('/api/stats/global', scope.override),
   });
+}
 
 export const useUsersById = () => {
   const usersQ = useUsers();
@@ -261,9 +288,10 @@ export const useCanManage = () => {
 
 export const useCurrentOrganization = () => {
   const me = useMe();
+  const scope = useOrganisationScope();
   return useQuery({
-    queryKey: ['current-organization'],
-    queryFn: () => api.get<Organization>('/api/organizations/current'),
+    queryKey: ['current-organization', scope.key],
+    queryFn: () => api.get<Organization>('/api/organizations/current', scope.override),
     enabled: me.data !== null && me.data !== undefined,
   });
 };

@@ -519,3 +519,152 @@ test('shared-table conflicts are visible and long tournament labels fit the scor
   await tableCard.getByRole('button', { name: 'Save result' }).click();
   expect((await scored).status()).toBe(200);
 });
+
+test('organisation switches preserve the assigned score and role swaps', async ({ page }) => {
+  await page.goto('/');
+  await login(page, 'North admin');
+  const organisations = await (await page.request.get('/api/organizations')).json() as { id: number; name: string }[];
+  const north = organisations.find(org => org.name === 'North')!;
+  const south = organisations.find(org => org.name === 'South')!;
+  for (const { id, name } of [north, south]) {
+    const users = await (await page.request.get(`/api/users?org_id=${id}`)).json() as { id: number; name: string }[];
+    for (const player of users.filter(user => user.name.startsWith(`${name} player`)).slice(0, 4)) {
+      expect((await page.request.put(`/api/play/office/players/${player.id}?org_id=${id}&present=true`)).ok()).toBe(true);
+    }
+    const queueData = { enabled: true, mode: 'doubles' };
+    expect((await page.request.put(`/api/play/office?org_id=${id}`, { data: queueData })).ok()).toBe(true);
+  }
+
+  const queue = page.getByRole('link', { name: 'Queue', exact: true });
+  const card = page.getByRole('article');
+  await queue.click();
+  await expect(card.getByText(/North player/)).toHaveCount(4);
+  await card.getByLabel('Team 1 goals').fill('5');
+  await card.getByLabel('Team 2 goals').fill('2');
+  await card.getByRole('checkbox', { name: 'Swap positions' }).first().check();
+
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  await page.getByRole('combobox').selectOption({ label: 'South' });
+  await queue.click();
+  await expect(card.getByText(/South player/)).toHaveCount(4);
+  await card.getByLabel('Team 2 goals').fill('1');
+
+  let release = () => {};
+  const waitForBoard = new Promise<void>((resolve) => { release = resolve; });
+  const boardPath = /\/api\/play$/;
+  await page.route(boardPath, async (route) => {
+    await waitForBoard;
+    await route.continue();
+  });
+  const fresh = page.waitForResponse(response => boardPath.test(response.url()) && response.ok());
+  await page.getByRole('button', { name: 'Back to my organisation' }).click();
+  await expect(card.getByText(/South player/)).toHaveCount(0);
+  await expect(card.getByLabel('Team 2 goals')).toHaveValue('2');
+  release();
+  await fresh;
+  await page.unroute(boardPath);
+  await expect(card.getByText(/North player/)).toHaveCount(4);
+  await expect(card.getByLabel('Team 1 goals')).toHaveValue('5');
+  await expect(card.getByRole('checkbox', { name: 'Swap positions' }).first()).toBeChecked();
+  await page.getByRole('button', { name: 'Pause queue' }).click();
+  const saved = responseTo(page, /\/api\/play\/assignments\/\d+\/result$/);
+  await card.getByRole('button', { name: 'Save result' }).click();
+  expect((await saved).ok()).toBe(true);
+  await expect(card.getByText('Free', { exact: true })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  await page.getByRole('combobox').selectOption({ label: 'South' });
+  await queue.click();
+  await expect(card.getByLabel('Team 2 goals')).toHaveValue('1');
+  await page.getByRole('button', { name: 'Pause queue' }).click();
+  await card.getByRole('button', { name: 'Cancel game' }).click();
+  await page.getByRole('button', { name: 'Confirm cancellation' }).click();
+  await expect(card.getByText('Free', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('kicker:score:')))).toEqual([]);
+});
+
+test('manual line-ups stay separate and an unavailable player clears only their slot', async ({ page }) => {
+  await page.goto('/');
+  await login(page, 'Lineup admin');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: '1v1', exact: true }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const pick = (name: string) => page.getByRole('button')
+    .filter({ has: page.getByText(name, { exact: true }) }).click();
+  const lineup = page.getByRole('region', { name: 'Line-up' });
+  const admin = page.getByRole('link', { name: 'Admin', exact: true });
+  const game = page.getByRole('link', { name: 'Game', exact: true });
+  await pick('Lineup player 1');
+  await pick('Lineup player 2');
+  await admin.click();
+  await page.getByRole('combobox').selectOption({ label: 'Visitors' });
+  await game.click();
+  await expect(lineup.getByText('Lineup player 1', { exact: true })).toHaveCount(0);
+  await pick('Visitors player 1');
+  await page.getByRole('button', { name: 'Back to my organisation' }).click();
+  await expect(lineup.getByText('Lineup player 1', { exact: true })).toBeVisible();
+  await expect(lineup.getByText('Lineup player 2', { exact: true })).toBeVisible();
+  await expect(lineup.getByText('Visitors player 1', { exact: true })).toHaveCount(0);
+
+  const players = await (await page.request.get('/api/users')).json() as { id: number; name: string }[];
+  const removed = players.find(player => player.name === 'Lineup player 1')!;
+  await page.getByRole('link', { name: 'Stats', exact: true }).click();
+  await page.route(/\/api\/users$/, (route) => route.fulfill({ status: 503 }));
+  expect((await page.request.delete(`/api/users/${removed.id}`)).status()).toBe(204);
+  await game.click();
+  await expect(page.getByText('Could not verify the player list.')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await expect(lineup.getByText('Lineup player 1', { exact: true })).toBeVisible();
+  await page.unroute(/\/api\/users$/);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByText('A selected player is no longer active.', { exact: false })).toBeVisible();
+  await expect(lineup.getByText('Lineup player 1', { exact: true })).toHaveCount(0);
+  await expect(lineup.getByText('Lineup player 2', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await admin.click();
+  await page.getByRole('combobox').selectOption({ label: 'Visitors' });
+  await game.click();
+  await expect(lineup.getByText('Visitors player 1', { exact: true })).toBeVisible();
+});
+
+test('a late successful save settles the Game page after navigation', async ({ page }) => {
+  await page.goto('/');
+  await login(page, 'Visitors admin');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: '1v1', exact: true }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  for (const n of [1, 2]) {
+    await page.getByRole('button').filter({ has: page.getByText(`Visitors player ${n}`, { exact: true }) }).click();
+  }
+  await page.getByRole('button', { name: 'Team 1 wins', exact: true }).click();
+  await page.getByLabel('Goals scored by the losing team').fill('2');
+  const before = await (await page.request.get('/api/matches')).json();
+  let deliver = () => {};
+  const hold = new Promise<void>((resolve) => { deliver = resolve; });
+  let committed = () => {};
+  const written = new Promise<void>((resolve) => { committed = resolve; });
+  let posts = 0;
+  await page.route(/\/api\/matches$/, async (route) => {
+    posts++;
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    committed();
+    await hold;
+    await route.fulfill({ response });
+  });
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await written;
+  await page.getByRole('link', { name: 'Stats', exact: true }).click();
+  await page.getByRole('link', { name: 'Game', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Saving result …' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry save' })).toBeDisabled();
+  deliver();
+  await expect(page.getByText('Result saved.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Unconfirmed result' })).toHaveCount(0);
+  expect(posts).toBe(1);
+  expect(await (await page.request.get('/api/matches')).json()).toMatchObject({ total: before.total + 1 });
+  expect((await (await page.request.get('/api/users')).json()).find((u: { name: string }) =>
+    u.name === 'Visitors player 1').games_singles).toBe(1);
+});
