@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import { useAppConfig, useMe } from './api/hooks';
+import { useRestoreOrganisation } from './api/restoreOrganisation';
 import LoginPage from './auth/LoginPage';
 import SetPasswordPage from './auth/SetPasswordPage';
 import AppLayout from './layout/AppLayout';
@@ -17,6 +18,8 @@ export default function App() {
   const me = useMe();
   const config = useAppConfig();
   const location = useLocation();
+  const isPublic = location.pathname === '/login' || location.pathname.startsWith('/set-password');
+  const organisation = useRestoreOrganisation(me, !isPublic);
 
   if (me.isLoading || config.isLoading) {
     return (
@@ -24,7 +27,18 @@ export default function App() {
     );
   }
 
-  const isPublic = location.pathname === '/login' || location.pathname.startsWith('/set-password');
+  if (organisation.restoring) {
+    return organisation.failed ? (
+      <div className="mx-auto max-w-md space-y-3 p-4" role="alert">
+        <p>Could not verify the saved organisation.</p>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" className="underline" onClick={() => organisation.retry()}>Try again</button>
+          <button type="button" className="underline" onClick={organisation.returnHome}>Back to my organisation</button>
+        </div>
+      </div>
+    ) : <p className="p-4" role="status">Restoring your organisation …</p>;
+  }
+
   const user = me.data ?? null;
   const publicMode = config.data?.public_mode ?? false;
 
@@ -36,7 +50,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/set-password" element={<SetPasswordPage />} />
-      <Route path="/" element={<AppLayout user={user} />}>
+      <Route path="/" element={<AppLayout user={user} organisationNotice={organisation.notice} dismissOrganisationNotice={organisation.dismissNotice} />}>
         <Route index element={<MatchBuilderPage />} />
         <Route path="office" element={user ? <PlayPage office /> : <Navigate to="/login" />} />
         <Route path="tournaments" element={user ? <PlayPage /> : <Navigate to="/login" />} />

@@ -93,7 +93,9 @@ def event_detail(event_id: int, org: int = Depends(auth.get_org_id), db: Session
         select(m.Entrant)
         .where(m.Entrant.tournament_id == event_id)
         .order_by(m.Entrant.waiting_since, m.Entrant.user_id)
-    )
+    ).all()
+    standings = activity.standings(db, event_id)
+    player_ids = {e.user_id for e in entrants} | {row["user_id"] for row in standings}
     return {
         "id": event.id,
         "name": event.name,
@@ -104,7 +106,8 @@ def event_detail(event_id: int, org: int = Depends(auth.get_org_id), db: Session
         "dispatch_mode": event.dispatch_mode,
         "regroup_hold": activity.regroup_hold(db, org) if event.state == "running" else None,
         "entrants": [dict(user_id=e.user_id, withdrawn=e.withdrawn) for e in entrants],
-        "standings": activity.standings(db, event_id),
+        "standings": standings,
+        "player_display": results.player_display(db, org, player_ids),
     }
 
 

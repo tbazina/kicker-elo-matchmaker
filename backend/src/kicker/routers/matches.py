@@ -145,18 +145,10 @@ def list_matches(
         .limit(limit)
     ).all()
     player_ids = {p.user_id for match in matches for p in match.players}
-    players = db.execute(
-        select(m.User.id, m.User.name, m.User.deleted_at).where(
-            m.User.organization_id == org_id, m.User.id.in_(player_ids)
-        )
-    ) if player_ids else []
     return schemas.MatchListOut(
         items=[schemas.MatchOut.model_validate(match) for match in matches],
         total=total,
-        player_display={
-            uid: schemas.PlayerDisplay(name=name, inactive=deleted is not None)
-            for uid, name, deleted in players
-        },
+        player_display=results.player_display(db, org_id, player_ids),
     )
 
 

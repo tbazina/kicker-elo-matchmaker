@@ -33,7 +33,7 @@ export const useMe = () =>
     queryKey: ['me'],
     queryFn: async () => {
       try {
-        return await api.get<User>('/api/auth/me');
+        return await api.get<User>('/api/auth/me', null);
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) return null;
         throw e;
@@ -234,15 +234,17 @@ export function useSettings() {
   return useQuery({
     queryKey: ['settings', scope.key],
     queryFn: () => api.get<Settings>('/api/settings', scope.override),
+    refetchOnMount: 'always',
     refetchOnWindowFocus: true,
   });
 }
 
 export const useUpdateSettings = () => {
   const qc = useQueryClient();
+  const scope = useOrganisationScope();
   return useMutation({
     mutationFn: (vars: { default_goals_to_win: number }) =>
-      api.put<Settings>('/api/settings', vars),
+      api.put<Settings>('/api/settings', vars, scope.override),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['settings'] }),
   });
 };

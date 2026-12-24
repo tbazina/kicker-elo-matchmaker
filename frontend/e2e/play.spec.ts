@@ -668,3 +668,205 @@ test('a late successful save settles the Game page after navigation', async ({ p
   expect((await (await page.request.get('/api/users')).json()).find((u: { name: string }) =>
     u.name === 'Visitors player 1').games_singles).toBe(1);
 });
+
+test('manual scoring waits for a goal target and a retry keeps the original target', async ({ page }) => {
+  await page.goto('/admin/users');
+  await login(page, 'Targets admin');
+  expect((await page.request.put('/api/settings', { data: { default_goals_to_win: 7 } })).ok()).toBe(true);
+  let deliverSettings = () => {};
+  const waitForSettings = new Promise<void>((resolve) => { deliverSettings = resolve; });
+  const settingsPath = /\/api\/settings$/;
+  await page.route(settingsPath, async (route) => {
+    await waitForSettings;
+    await route.continue();
+  });
+  await page.getByRole('link', { name: 'Game', exact: true }).click();
+  await expect(page.getByText('Loading the organisation’s goal target …')).toBeVisible();
+  for (const n of [1, 2, 3, 4]) {
+    await page.getByRole('button').filter({ has: page.getByText(`Targets player ${n}`, { exact: true }) }).click();
+  }
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Team 1 wins', exact: true })).toBeDisabled();
+  deliverSettings();
+  await expect(page.getByText('First to 7 goals', { exact: true })).toBeVisible();
+  await page.unroute(settingsPath);
+
+  const matchPath = /\/api\/matches$/;
+  let requestId: string | undefined;
+  await page.route(matchPath, async (route) => {
+    const saved = await route.fetch();
+    expect(saved.status()).toBe(201);
+    requestId = route.request().postDataJSON().request_id;
+    await route.abort();
+  });
+  await page.getByRole('button', { name: 'Team 1 wins', exact: true }).click();
+  await page.getByLabel('Goals scored by the losing team').fill('2');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Score awaiting confirmation' })).toBeVisible();
+  await page.unroute(matchPath);
+  expect((await page.request.put('/api/settings', { data: { default_goals_to_win: 9 } })).ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Unconfirmed result' })).toContainText('Final score 7 : 2 · First to 7');
+  const retry = responseTo(page, matchPath);
+  await page.getByRole('button', { name: 'Retry save' }).click();
+  expect((await retry).request().postDataJSON()).toMatchObject({
+    request_id: requestId, goals_to_win: 7, team1_score: 7, team2_score: 2,
+  });
+  await expect(page.getByText('First to 9 goals', { exact: true })).toBeVisible();
+  expect(await (await page.request.get('/api/matches')).json()).toMatchObject({ total: 1 });
+
+  await page.route(settingsPath, (route) => route.fulfill({ status: 503 }));
+  await page.reload();
+  await expect(page.getByText('Could not verify the organisation’s goal target.', { exact: false })).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Choose a goal target' }).click();
+  const target = page.getByRole('dialog').getByRole('spinbutton', { name: 'Goals to win' });
+  await expect(target).toHaveValue('');
+  await target.fill('8');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByText('First to 8 goals', { exact: true })).toBeVisible();
+  await page.unroute(settingsPath);
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  await page.getByRole('combobox').selectOption({ label: 'Archive' });
+  await page.getByRole('link', { name: 'Game', exact: true }).click();
+  await expect(page.getByText('First to 5 goals', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to my organisation', exact: true }).click();
+  await expect(page.getByText('First to 8 goals', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Use organisation default' }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByText('First to 9 goals', { exact: true })).toBeVisible();
+
+  expect((await page.request.put('/api/settings', { data: { default_goals_to_win: 99 } })).ok()).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.reload();
+  await expect(page.getByText('First to 99 goals', { exact: true })).toBeVisible();
+  for (const n of [1, 2, 3, 4]) {
+    await page.getByRole('button').filter({ has: page.getByText(`Targets player ${n}`, { exact: true }) }).click();
+  }
+  const scores = page.getByRole('group', { name: 'Team 2 score choices' });
+  await scores.getByRole('button', { name: /^98(?: |$)/ }).click();
+  expect(await scores.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  const saved = responseTo(page, matchPath);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  expect(await (await saved).json()).toMatchObject({
+    goals_to_win: 99, team1_score: 99, team2_score: 98,
+  });
+});
+
+test('reload restores an authorised organisation and its assigned and pending scores', async ({ page }) => {
+  await page.goto('/admin/users');
+  await login(page, 'Restore admin');
+  const organizations = await (await page.request.get('/api/organizations')).json() as { id: number; name: string }[];
+  const away = organizations.find(org => org.name === 'Away')!.id;
+  const users = await (await page.request.get(`/api/users?org_id=${away}`)).json() as { id: number; name: string }[];
+  for (const player of users.filter(user => user.name.startsWith('Away player')).slice(0, 2)) {
+    expect((await page.request.put(`/api/play/office/players/${player.id}?org_id=${away}&present=true`)).ok()).toBe(true);
+  }
+  expect((await page.request.put(`/api/play/office?org_id=${away}`, { data: { enabled: true, mode: 'singles' } })).ok()).toBe(true);
+  await page.getByRole('combobox').selectOption({ label: 'Away' });
+  await page.getByRole('link', { name: 'Queue', exact: true }).click();
+  const card = page.getByRole('article');
+  await card.getByLabel('Team 1 goals').fill('5');
+  await card.getByLabel('Team 2 goals').fill('2');
+
+  const orgPath = /\/api\/organizations$/;
+  await page.route(orgPath, (route) => route.fulfill({ status: 503 }));
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('Could not verify the saved organisation.');
+  await expect(card).toHaveCount(0);
+  await page.unroute(orgPath);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(card.getByText(/Away player/)).toHaveCount(2);
+  await expect(card.getByLabel('Team 1 goals')).toHaveValue('5');
+  await expect(card.getByLabel('Team 2 goals')).toHaveValue('2');
+
+  await page.getByRole('button', { name: 'Pause queue' }).click();
+  const scored = responseTo(page, /\/api\/play\/assignments\/\d+\/result\?org_id=/);
+  await card.getByRole('button', { name: 'Save result' }).click();
+  expect((await scored).ok()).toBe(true);
+  await page.getByRole('link', { name: 'Game', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: '1v1', exact: true }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  for (const n of [1, 2]) {
+    await page.getByRole('button').filter({ has: page.getByText(`Away player ${n}`, { exact: true }) }).click();
+  }
+  const manualPath = new RegExp(`/api/matches[?]org_id=${away}$`);
+  let requestId: string | undefined;
+  await page.route(manualPath, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    expect((await route.fetch()).ok()).toBe(true);
+    requestId = route.request().postDataJSON().request_id;
+    await route.abort();
+  });
+  await page.getByRole('button', { name: 'Team 1 wins', exact: true }).click();
+  await page.getByLabel('Goals scored by the losing team').fill('3');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Score awaiting confirmation' })).toBeVisible();
+  await page.unroute(manualPath);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Unconfirmed result' })).toContainText('Final score 5 : 3');
+  const retry = responseTo(page, manualPath);
+  await page.getByRole('button', { name: 'Retry save' }).click();
+  expect((await retry).request().postDataJSON().request_id).toBe(requestId);
+  await expect(page.getByText('Result saved.', { exact: true })).toBeVisible();
+  expect(await (await page.request.get(`/api/matches?org_id=${away}`)).json()).toMatchObject({ total: 2 });
+
+  await page.request.post('/api/auth/logout');
+  await page.goto('/login');
+  await login(page, 'Archive admin');
+  await expect(page.getByText('Current organisation:', { exact: false })).toHaveCount(0);
+});
+
+test('tournament standings preserve a removed entrant’s name and rank', async ({ page }) => {
+  await page.goto('/tournaments');
+  await login(page, 'Archive admin');
+  const users = await (await page.request.get('/api/users')).json() as { id: number; name: string }[];
+  const entrants = users.filter(user => user.name.startsWith('Archive player')).slice(0, 4);
+  const event = await page.request.post('/api/play/events', { data: {
+    name: 'Archive Cup', player_ids: entrants.map(user => user.id), tables: ['Table 1'], goals: 5, target: 1,
+  } });
+  expect(event.status()).toBe(201);
+  expect((await page.request.post(`/api/play/events/${(await event.json()).id}/start`)).ok()).toBe(true);
+  await page.goto('/tournaments');
+  await page.getByLabel('Team 1 goals').fill('5');
+  await page.getByLabel('Team 2 goals').fill('3');
+  await page.getByRole('button', { name: 'Save result' }).click();
+  await expect(page.getByRole('heading', { name: 'Archive Cup · Finished' })).toBeVisible();
+  const leaderboard = page.getByRole('table');
+  const before = leaderboard.getByRole('row').filter({ hasText: entrants[0].name });
+  const cells = await before.getByRole('cell').allTextContents();
+
+  expect((await page.request.delete(`/api/users/${entrants[0].id}`)).status()).toBe(204);
+  await page.reload();
+  const inactive = leaderboard.getByRole('row').filter({ hasText: `${entrants[0].name} · Inactive` });
+  await expect(inactive).toBeVisible();
+  await expect(inactive.getByRole('cell')).toHaveText([cells[0], `${entrants[0].name} · Inactive`, ...cells.slice(2)]);
+  await expect(page.getByRole('checkbox', { name: entrants[0].name, exact: true })).toHaveCount(0);
+});
+
+test('reload drops a deleted organisation or a selection the account can no longer access', async ({ page }) => {
+  await page.goto('/admin/users');
+  await login(page, 'Shared admin');
+  const created = await page.request.post('/api/organizations', { data: { name: 'Temporary organisation' } });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  await page.reload();
+  await page.getByRole('combobox').selectOption({ label: 'Temporary organisation' });
+  await expect(page.getByText('Current organisation:', { exact: false })).toContainText('Temporary organisation');
+  expect((await page.request.delete(`/api/organizations/${id}`)).status()).toBe(204);
+  await page.reload();
+  await expect(page.getByRole('status')).toContainText('The saved organisation is unavailable.');
+  await expect(page.getByRole('combobox')).toHaveValue(String(
+    (await (await page.request.get('/api/auth/me')).json()).organization_id,
+  ));
+
+  const account = await (await page.request.get('/api/auth/me')).json();
+  await page.getByRole('combobox').selectOption({ label: 'Away' });
+  await page.getByRole('link', { name: 'Queue', exact: true }).click();
+  expect((await page.request.patch(`/api/users/${account.id}`, { data: { role: 'user' } })).ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByRole('status')).toContainText('The saved organisation is unavailable.');
+  await expect(page.getByText('Current organisation:', { exact: false })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
+});

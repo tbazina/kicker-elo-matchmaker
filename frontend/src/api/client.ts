@@ -11,7 +11,24 @@ export function getOrgOverride(): number | null {
   return orgOverride;
 }
 
-export function setOrgOverride(orgId: number | null) {
+const orgOverrideKey = 'kicker:acting-organisation';
+
+export function readOrgOverride(): { accountId: number; orgId: number } | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(orgOverrideKey) ?? 'null');
+    if (Number.isSafeInteger(saved?.accountId) && saved.accountId > 0 &&
+        Number.isSafeInteger(saved?.orgId) && saved.orgId > 0) return saved;
+  } catch { /* Organisation switching works without session storage. */ }
+  return null;
+}
+
+export function setOrgOverride(orgId: null): void;
+export function setOrgOverride(orgId: number, accountId: number): void;
+export function setOrgOverride(orgId: number | null, accountId?: number) {
+  try {
+    if (orgId === null) sessionStorage.removeItem(orgOverrideKey);
+    else sessionStorage.setItem(orgOverrideKey, JSON.stringify({ accountId, orgId }));
+  } catch { /* Keep the active selection in memory. */ }
   orgOverride = orgId;
   orgOverrideListeners.forEach((cb) => cb());
 }

@@ -35,7 +35,8 @@ export default function AdminUsersPage() {
   const editing = usersQ.data?.find((u) => u.id === editingId) ?? null;
 
   function switchOrg(orgId: number | null) {
-    setOrgOverride(orgId);
+    if (orgId === null) setOrgOverride(null);
+    else if (me.data?.role === 'admin') setOrgOverride(orgId, me.data.id);
     qc.invalidateQueries({ queryKey: ['users'] });
     qc.invalidateQueries({ queryKey: ['matches'] });
   }

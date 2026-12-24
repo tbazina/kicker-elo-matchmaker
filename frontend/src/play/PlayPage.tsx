@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Modal from '../components/Modal';
 import { api } from '../api/client';
 import { useCanManage, useOrganisationScope, useUsers } from '../api/hooks';
-import type { MatchPlayerInput, Mode } from '../api/types';
+import type { MatchPlayerInput, Mode, PlayerDisplay } from '../api/types';
 
 interface Assignment {
   id: number;
@@ -32,6 +32,7 @@ interface EventDetails extends EventSummary {
   goals: number;
   target: number;
   entrants: { user_id: number; withdrawn: boolean }[];
+  player_display?: PlayerDisplay;
   standings: { user_id: number; rank: number; wins: number; games: number; goal_difference: number }[];
 }
 
@@ -198,6 +199,7 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
   const people = [...(roster.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const rosterNames = new Map(people.map(({ id, name }) => [id, name]));
   const playerName = (id: number) => names[id] || rosterNames.get(id) || 'Name unavailable';
+  const eventPlayerName = (id: number) => detail?.player_display?.[id]?.name ?? playerName(id);
   const rosterWarning = roster.isError && <p role="alert" className="text-sm">
     Could not load the player list. <button type="button" className="underline" onClick={() => roster.refetch()}>Try again</button>
   </p>;
@@ -310,10 +312,11 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
             <ul className="space-y-2">
               {detail.entrants.map((p) => {
                 const games = detail.standings.find((row) => row.user_id === p.user_id)?.games ?? 0;
+                const inactive = detail.player_display?.[p.user_id]?.inactive;
                 return <li key={p.user_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <span>{playerName(p.user_id)} · {games}/{detail.target} · {p.withdrawn ? 'Withdrawn'
+                  <span>{eventPlayerName(p.user_id)} · {games}/{detail.target} · {inactive ? 'Inactive' : p.withdrawn ? 'Withdrawn'
                     : activeIds.has(p.user_id) ? 'Playing' : games >= detail.target ? 'Done' : 'Waiting'}</span>
-                  {canManage && detail.state !== 'closing' && (names[p.user_id] || rosterNames.has(p.user_id)) && <button className={control} disabled={action.isPending}
+                  {canManage && !inactive && detail.state !== 'closing' && (names[p.user_id] || rosterNames.has(p.user_id)) && <button className={control} disabled={action.isPending}
                     onClick={() => send('put', `/events/${detail.id}/players/${p.user_id}?withdrawn=${!p.withdrawn}`)}>
                     {p.withdrawn ? 'Sign in' : 'Withdraw'}
                   </button>}
@@ -326,7 +329,10 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
             <table className="w-full table-fixed text-left text-sm [&_td]:px-0.5 [&_th]:px-0.5">
               <thead><tr><th className="w-10">Rank</th><th className="w-2/5">Player</th><th>Wins</th><th>Games</th><th>Goal difference</th></tr></thead>
               <tbody>{detail.standings.map((row) => <tr className="border-t border-line" key={row.user_id}>
-                <td>{row.rank}</td><td>{playerName(row.user_id)}</td>
+                <td>{row.rank}</td><td>
+                  {eventPlayerName(row.user_id)}
+                  {detail.player_display?.[row.user_id]?.inactive && <span className="text-ink2"> · Inactive</span>}
+                </td>
                 <td>{row.wins}</td><td>{row.games}</td><td>{row.goal_difference}</td>
               </tr>)}</tbody>
             </table>

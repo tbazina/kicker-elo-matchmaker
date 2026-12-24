@@ -5,7 +5,11 @@ import { getOrgOverride, onOrgOverrideChange, setOrgOverride } from '../api/clie
 import { useOrganizations } from '../api/hooks';
 import type { User } from '../api/types';
 
-export default function AppLayout({ user }: { user: User | null }) {
+export default function AppLayout({ user, organisationNotice, dismissOrganisationNotice }: {
+  user: User | null;
+  organisationNotice: string;
+  dismissOrganisationNotice: () => void;
+}) {
   const navItem =
     'min-w-0 flex-1 px-1 py-3 text-center text-sm font-medium border-t-2 border-transparent';
   const navActive = 'border-pitch text-ink';
@@ -29,6 +33,12 @@ export default function AppLayout({ user }: { user: User | null }) {
           >
             Back to my organisation
           </button>
+        </div>
+      )}
+      {organisationNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper px-3 py-2 text-sm" role="status">
+          {organisationNotice}
+          <button type="button" className="underline" onClick={dismissOrganisationNotice}>Dismiss</button>
         </div>
       )}
       <main className="flex-1 overflow-hidden">

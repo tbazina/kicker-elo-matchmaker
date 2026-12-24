@@ -21,7 +21,10 @@ def run(storage: str) -> None:
 
     upgrade_database(engine)
     password = hash_password("browser-test-password")
-    groups = ("Office", "Tournament", "Import", "Recovery", "Shared", "North", "South", "Lineup", "Visitors")
+    groups = (
+        "Office", "Tournament", "Import", "Recovery", "Shared", "North", "South", "Lineup",
+        "Visitors", "Targets", "Restore", "Away", "Archive",
+    )
     with SessionLocal() as db:
         for i, group in enumerate(groups, start=1):
             db.add(Organization(id=i, name=group))

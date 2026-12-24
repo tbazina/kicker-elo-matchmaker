@@ -330,3 +330,21 @@ def test_manual_status_tracks_queue_and_reservations(admin_client, session_facto
     assert set(status["reserved_player_ids"]) == set(ids[4:])
     manual["players"][0]["user_id"] = ids[4]
     assert admin_client.post("/api/matches", json=manual).status_code == 409
+
+
+def test_finished_standings_keep_inactive_player_names(admin_client, session_factory):
+    ids = roster(session_factory, 4)
+    event = start_event(admin_client, ids, 1, 1)
+    (game,) = assignments(admin_client)
+    assert score(admin_client, game["id"]).status_code == 200
+    before = admin_client.get(f"/api/play/events/{event}").json()
+    assert before["state"] == "finished"
+    assert admin_client.delete(f"/api/users/{ids[0]}").status_code == 204
+    after = admin_client.get(f"/api/play/events/{event}").json()
+    assert before["standings"] == after["standings"]
+    assert after["player_display"][str(ids[0])] == {"name": "Player 1", "inactive": True}
+    assert after["player_display"][str(ids[1])] == {"name": "Player 2", "inactive": False}
+    with session_factory() as db:
+        db.add(models.Organization(id=2, name="Second organisation"))
+        db.commit()
+    assert admin_client.get(f"/api/play/events/{event}?org_id=2").status_code == 404

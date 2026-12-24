@@ -19,6 +19,22 @@ def roster(db: Session, org: int, ids: list[int]) -> dict[int, models.User]:
     return by_id
 
 
+def player_display(
+    db: Session, org: int, ids: set[int]
+) -> dict[int, schemas.PlayerDisplay]:
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(models.User.id, models.User.name, models.User.deleted_at).where(
+            models.User.organization_id == org, models.User.id.in_(ids)
+        )
+    )
+    return {
+        uid: schemas.PlayerDisplay(name=name, inactive=deleted is not None)
+        for uid, name, deleted in rows
+    }
+
+
 def ratings(user: models.User) -> elo.PlayerRatings:
     return elo.PlayerRatings(
         user.id, user.rating_attacker, user.rating_defender, user.rating_singles

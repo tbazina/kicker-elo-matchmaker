@@ -161,13 +161,19 @@ function ManualGame({ scope, signedIn }: {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [allLineupsOpen, setAllLineupsOpen] = useState(false);
+  const goalPreferenceKey = `kicker:goals-to-win:${scope.key}`;
   const [goalsToWin, setGoalsToWinRaw] = useState<number | null>(() => {
-    const n = Number(localStorage.getItem('kicker_goals_to_win'));
-    return Number.isFinite(n) && n >= 1 ? n : null;
+    try {
+      const n = Number(localStorage.getItem(goalPreferenceKey));
+      return Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
+    } catch { return null; }
   });
-  function setGoalsToWin(n: number) {
+  function setGoalsToWin(n: number | null) {
     setGoalsToWinRaw(n);
-    localStorage.setItem('kicker_goals_to_win', String(n));
+    try {
+      if (n === null) localStorage.removeItem(goalPreferenceKey);
+      else localStorage.setItem(goalPreferenceKey, String(n));
+    } catch { /* The explicit target is still available in this view. */ }
   }
   const [loserTeam, setLoserTeam] = useState<1 | 2 | null>(null);
   const [loserScore, setLoserScore] = useState<number | null>(null);
@@ -194,7 +200,11 @@ function ManualGame({ scope, signedIn }: {
     initialLastPlayedRef.current = m;
   }
 
-  const effectiveGoalsToWin = goalsToWin ?? settingsQ.data?.default_goals_to_win ?? 5;
+  const defaultTarget = settingsQ.data?.default_goals_to_win;
+  const verifiedDefault = settingsQ.isFetchedAfterMount && settingsQ.isSuccess &&
+    defaultTarget !== undefined && Number.isInteger(defaultTarget) && defaultTarget >= 1 && defaultTarget <= 99
+    ? defaultTarget : null;
+  const effectiveGoalsToWin = goalsToWin ?? verifiedDefault;
 
   const usersById = useMemo(() =>
     Object.fromEntries((usersQ.data ?? []).map((user) => [user.id, user])), [usersQ.data]);
@@ -433,7 +443,9 @@ function ManualGame({ scope, signedIn }: {
 
   useEffect(() => {
     preview.reset();
-    if (complete) preview.mutate({ mode, goals_to_win: effectiveGoalsToWin, players });
+    if (complete && effectiveGoalsToWin !== null) {
+      preview.mutate({ mode, goals_to_win: effectiveGoalsToWin, players });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playersKey, effectiveGoalsToWin, mode, complete, receiptId]);
 
@@ -442,7 +454,7 @@ function ManualGame({ scope, signedIn }: {
     loserScore: number,
     deltaForTeam: 1 | 2 = losingTeam,
   ): number | undefined {
-    if (!preview.data) return undefined;
+    if (!preview.data || effectiveGoalsToWin === null) return undefined;
     const t1 = losingTeam === 1 ? loserScore : effectiveGoalsToWin;
     const t2 = losingTeam === 2 ? loserScore : effectiveGoalsToWin;
     const o = preview.data.outcomes.find((x) => x.team1_score === t1 && x.team2_score === t2);
@@ -451,7 +463,8 @@ function ManualGame({ scope, signedIn }: {
     return teamPlayers.length > 0 ? o.deltas[teamPlayers[0].user_id] : undefined;
   }
 
-  const isSet = loserTeam !== null && loserScore !== null;
+  const isSet = effectiveGoalsToWin !== null && loserTeam !== null &&
+    loserScore !== null && loserScore < effectiveGoalsToWin;
   const team1Score = loserTeam === 1 ? (loserScore ?? 0) : effectiveGoalsToWin;
   const team2Score = loserTeam === 2 ? (loserScore ?? 0) : effectiveGoalsToWin;
 
@@ -492,7 +505,8 @@ function ManualGame({ scope, signedIn }: {
   }
 
   function commitMatch() {
-    if (!complete || !isSet || !availability || conflict || pending) return;
+    if (!complete || !isSet || !availability || conflict || pending ||
+      effectiveGoalsToWin === null || team1Score === null || team2Score === null) return;
     const random = crypto.getRandomValues(new Uint32Array(4));
     const draft: PendingScore = {
       score: {
@@ -530,6 +544,18 @@ function ManualGame({ scope, signedIn }: {
           Could not verify the player list. <button className="underline" onClick={() => usersQ.refetch()}>Try again</button>
         </p>}
         {!pending && playerRemoved && <p role="status">A selected player is no longer active. Fill the empty position to continue.</p>}
+        {!pending && (effectiveGoalsToWin !== null ? (
+          <p className="text-sm font-medium">First to {effectiveGoalsToWin} goals</p>
+        ) : (
+          <div className="space-y-1 text-sm">
+            {settingsQ.isError || settingsQ.isSuccess && settingsQ.isFetchedAfterMount ? (
+              <p role="alert">Could not verify the organisation’s goal target.{' '}
+                <button type="button" className="underline" onClick={() => settingsQ.refetch()}>Retry settings</button>
+              </p>
+            ) : <p role="status">Loading the organisation’s goal target …</p>}
+            <button type="button" className="underline" onClick={() => setSettingsOpen(true)}>Choose a goal target</button>
+          </div>
+        ))}
         {pending ? <section aria-label="Unconfirmed result" className="space-y-2 rounded-xl border border-line p-3 [overflow-wrap:anywhere]">
           <h2 className="font-semibold">{saving ? 'Saving result …' : 'Score awaiting confirmation'}</h2>
           {([1, 2] as const).map((team) => <p key={team}>
@@ -555,6 +581,7 @@ function ManualGame({ scope, signedIn }: {
                 isWinner={loserTeam !== null && loserTeam !== team} hasBall={ballTeam === team}
                 onSlotTap={onSlotTap} />
               <button type="button" className="mt-2 min-h-11 w-full rounded border border-line text-sm aria-pressed:bg-pitch aria-pressed:text-white"
+                disabled={effectiveGoalsToWin === null}
                 aria-pressed={loserTeam === (3 - team)}
                 onClick={() => { setLoserTeam(team === 1 ? 2 : 1); setLoserScore(null); }}>
                 Team {team} wins
@@ -562,16 +589,16 @@ function ManualGame({ scope, signedIn }: {
             </section>)}
           </div>
           <label className="text-sm">Goals scored by the losing team
-            <input type="number" inputMode="numeric" min={0} max={effectiveGoalsToWin - 1}
+            <input type="number" inputMode="numeric" min={0} max={effectiveGoalsToWin !== null ? effectiveGoalsToWin - 1 : undefined}
               className="ml-2 w-20 rounded border border-line bg-surface p-2"
-              disabled={loserTeam === null} value={loserScore ?? ''}
+              disabled={loserTeam === null || effectiveGoalsToWin === null} value={loserScore ?? ''}
               onChange={(event) => {
                 const value = Number(event.target.value);
                 setLoserScore(event.target.value && Number.isInteger(value) && value >= 0 &&
-                  value < effectiveGoalsToWin ? value : null);
+                  effectiveGoalsToWin !== null && value < effectiveGoalsToWin ? value : null);
               }} />
           </label>
-          {!complete || !isSet ? <p className="text-sm text-ink2">Select the players, winning team and final score. The winning team gets {effectiveGoalsToWin} goals.</p>
+          {!complete || !isSet ? <p className="text-sm text-ink2">Select the players, winning team and final score.</p>
             : <p className="text-sm">{team1Score} : {team2Score}
               {loserTeam !== null && loserScore !== null && preview.data && ` · Elo ${Math.round(lookupTeamDelta(loserTeam, loserScore, 1) ?? 0)} / ${Math.round(lookupTeamDelta(loserTeam, loserScore, 2) ?? 0)}`}</p>}
           <button type="button" className="min-h-11 rounded-lg bg-pitch text-white disabled:opacity-50"
@@ -650,6 +677,8 @@ function ManualGame({ scope, signedIn }: {
         onClose={() => setSettingsOpen(false)}
         canSaveDefault={canManage}
         goalsToWin={effectiveGoalsToWin}
+        defaultTarget={verifiedDefault}
+        hasGoalOverride={goalsToWin !== null}
         setGoalsToWin={setGoalsToWin}
         mode={mode}
         setMode={setMode}
@@ -707,7 +736,7 @@ function Pitch({
   slots: Record<SlotKey, number | null>;
   usersById: Record<number, User>;
   armed: SlotKey | null;
-  goalsToWin: number;
+  goalsToWin: number | null;
   loserTeam: 1 | 2 | null;
   loserScore: number | null;
   lookupTeamDelta: (
@@ -730,8 +759,8 @@ function Pitch({
   onPickScore: (team: 1 | 2, score: number) => void;
   complete: boolean;
   isSet: boolean;
-  team1Score: number;
-  team2Score: number;
+  team1Score: number | null;
+  team2Score: number | null;
   isCommitting: boolean;
   canSave: boolean;
   onCommit: () => void;
@@ -1042,7 +1071,7 @@ function ScoreColumn({
   onPick,
 }: {
   team: 1 | 2;
-  goalsToWin: number;
+  goalsToWin: number | null;
   loserTeam: 1 | 2 | null;
   loserScore: number | null;
   lookupTeamDelta: (
@@ -1052,10 +1081,13 @@ function ScoreColumn({
   ) => number | undefined;
   onPick: (score: number) => void;
 }) {
+  if (goalsToWin === null) return <div aria-hidden className="w-12 shrink-0 md:w-14" />;
+
   const losingThisTeam = loserTeam === team;
   const winningThisTeam = loserTeam !== null && loserTeam !== team;
   return (
-    <div className="flex w-12 shrink-0 flex-col gap-1 px-1 py-3 md:w-14">
+    <div role="group" aria-label={`Team ${team} score choices`}
+      className="flex w-12 shrink-0 flex-col gap-1 overflow-y-auto px-1 py-3 md:w-14">
       {Array.from({ length: goalsToWin }, (_, score) => {
         const isSelected = losingThisTeam && loserScore === score;
         const delta = lookupTeamDelta(team, score);
@@ -1063,7 +1095,7 @@ function ScoreColumn({
           <button
             key={score}
             onClick={() => onPick(score)}
-            className={`relative flex flex-1 flex-col items-center justify-center rounded-lg text-lg font-semibold tabular-nums shadow-sm transition-colors ${
+            className={`relative flex min-h-8 flex-1 flex-col items-center justify-center rounded-lg text-lg font-semibold tabular-nums shadow-sm transition-colors ${
               isSelected
                 ? 'bg-accent text-white ring-2 ring-accent'
                 : 'bg-surface text-ink ring-1 ring-line active:bg-paper'
@@ -1093,7 +1125,7 @@ function ScoreColumn({
         return (
           <div
             aria-label={`${goalsToWin} goals`}
-            className={`relative flex flex-1 items-center justify-center rounded-lg text-lg font-bold tabular-nums shadow-sm ${
+            className={`relative flex min-h-8 flex-1 items-center justify-center rounded-lg text-lg font-bold tabular-nums shadow-sm ${
               active
                 ? 'bg-pitch text-white ring-2 ring-pitch'
                 : 'bg-surface/40 text-ink2/20 ring-1 ring-line/30'
