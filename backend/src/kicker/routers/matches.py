@@ -35,6 +35,14 @@ def create_match(
             return schemas.MatchOut.model_validate(old)
     if any(a.table_name == activity.OFFICE_TABLE for a in activity.active_assignments(db, org_id)):
         raise HTTPException(409, "Finish the assigned game on the office table first")
+    hold = activity.regroup_hold(db, org_id)
+    if hold and (
+        hold["table_name"] == activity.OFFICE_TABLE
+        or any(p.user_id in hold["player_ids"] for p in payload.players)
+    ):
+        raise HTTPException(
+            409, "The tournament is holding this table or players for its next draw"
+        )
     queue = db.get(m.OfficeQueue, org_id)
     if queue and queue.enabled:
         raise HTTPException(409, "Pause the office queue before saving a manual game")

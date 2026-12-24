@@ -36,6 +36,12 @@ The manual GitHub Actions deployment uses the production environment. Provide `D
 
 The office queue uses `Table 1`. Include that exact table name in a tournament if it shares the physical office table. The app reserves that table for one game at a time. Tournament draws prefer tables players have used less when several are free. The next game can reuse the same table when it is the only one available.
 
+## Live scoring and regrouping
+
+Unfinished assigned scores and position changes are stored in the scoring tab. After a connection failure, check the board status, retry the connection, and save the score when ready. Cancelling an assignment saves no result and can immediately start the next draw. Pause drawing first if you need to keep a table free.
+
+Tournament draws start immediately by default. Organizers can enable regrouping at setup. If only a table’s previous four players are ready and another occupied table can supply eligible players, the app holds the free table for the next release. Use **Jetzt auslosen** to bypass one hold. When a shared office table is held, office play cannot take it.
+
 ## Results transfer
 
 From the results page, an organizer can export JSON or choose a JSON file for an import preview. Check the names and game count, then confirm. The destination must have no results or active assignments. Version 2 files identify people by source-scoped player keys, then match their names to the destination roster using SQLite name rules. For example, ASCII case differences match, and Šime and šime remain separate. New names become passwordless roster entries. A retry of the same committed file returns the original receipt.

@@ -1,16 +1,17 @@
 import { FormEvent, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 
 import { useLogin, useMe } from '../api/hooks';
 
 export default function LoginPage() {
   const me = useMe();
+  const from = useLocation().state?.from;
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const login = useLogin();
 
-  if (me.data) return <Navigate to="/" replace />;
+  if (me.data) return <Navigate to={from?.pathname?.startsWith('/') && !from.pathname.startsWith('//') ? from : '/'} replace />;
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -29,8 +30,9 @@ export default function LoginPage() {
       >
         <h1 className="text-center text-2xl font-bold text-pitch">Kicker</h1>
         <div>
-          <label className="mb-1 block text-sm text-ink2">Name</label>
+          <label htmlFor="login-name" className="mb-1 block text-sm text-ink2">Name</label>
           <input
+            id="login-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             className="w-full rounded-lg bg-paper px-3 py-2 text-ink outline-none ring-1 ring-line focus:ring-pitch"
@@ -39,8 +41,9 @@ export default function LoginPage() {
           />
         </div>
         <div>
-          <label className="mb-1 block text-sm text-ink2">Passwort</label>
+          <label htmlFor="login-password" className="mb-1 block text-sm text-ink2">Passwort</label>
           <input
+            id="login-password"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}

@@ -18,6 +18,7 @@ class TournamentIn(BaseModel):
     tables: list[str] = Field(min_length=1, max_length=32)
     goals: int = Field(ge=1, le=99)
     target: int = Field(ge=1, le=99)
+    dispatch_mode: Literal["immediate", "regroup"] = "immediate"
 
 
 class QueueIn(BaseModel):
@@ -58,6 +59,7 @@ def board(org: int = Depends(auth.get_org_id), db: Session = Depends(get_db)):
             mode=queue.mode if queue else "doubles",
             table=activity.OFFICE_TABLE,
         ),
+        "regroup_hold": activity.regroup_hold(db, org),
         "queue": list(
             db.scalars(
                 select(m.QueueEntry.user_id)
@@ -87,6 +89,8 @@ def event_detail(event_id: int, org: int = Depends(auth.get_org_id), db: Session
         "tables": event.tables,
         "goals": event.goals,
         "target": event.target,
+        "dispatch_mode": event.dispatch_mode,
+        "regroup_hold": activity.regroup_hold(db, org) if event.state == "running" else None,
         "entrants": [dict(user_id=e.user_id, withdrawn=e.withdrawn) for e in entrants],
         "standings": activity.standings(db, event_id),
     }
@@ -122,7 +126,12 @@ def create_event(
     ]
     results.roster(db, org, payload.player_ids)
     event = m.Tournament(
-        organization_id=org, name=name, tables=tables, goals=payload.goals, target=payload.target
+        organization_id=org,
+        name=name,
+        tables=tables,
+        goals=payload.goals,
+        target=payload.target,
+        dispatch_mode=payload.dispatch_mode,
     )
     db.add(event)
     db.flush()
@@ -134,13 +143,19 @@ def create_event(
 @router.post("/events/{event_id}/{action}")
 def control_event(
     event_id: int,
-    action: Literal["start", "pause", "resume", "close"],
+    action: Literal["start", "pause", "resume", "close", "draw-now"],
     _: m.User = Depends(auth.require_moderator_or_admin),
     org: int = Depends(auth.get_org_id),
     db: Session = Depends(get_db),
 ):
     begin_write(db)
     event = event_for(db, org, event_id)
+    if action == "draw-now":
+        if event.state != "running" or not activity.regroup_hold(db, org):
+            raise HTTPException(409, "No draw is waiting to regroup")
+        activity.fill_tables(db, org, force=True)
+        db.commit()
+        return dict(state=event.state)
     transitions = {
         ("draft", "start"): "running",
         ("running", "pause"): "paused",

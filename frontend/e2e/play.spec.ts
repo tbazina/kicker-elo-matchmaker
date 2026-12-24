@@ -14,13 +14,14 @@ function responseTo(page: Page, path: RegExp) {
     path.test(response.url()) && response.request().method() === 'POST');
 }
 
-async function manualScore(page: Page, mode: 'singles' | 'doubles') {
-  await page.getByRole('button').filter({ has: page.getByText('2', { exact: true }) }).first().click();
+async function manualScore(page: Page, mode: 'singles' | 'doubles', winner: 1 | 2) {
+  await page.getByRole('button', { name: `Team ${winner} gewinnt` }).click();
+  await page.getByLabel('Tore der Verliererseite').fill('2');
   const response = responseTo(page, /\/api\/matches$/);
   await page.getByRole('button', { name: 'Speichern', exact: true }).click();
   const scored = await response;
   expect(scored.status()).toBe(201);
-  expect(await scored.json()).toMatchObject({ mode });
+  expect(await scored.json()).toMatchObject({ mode, winner_team: winner });
   expect(scored.request().postDataJSON().request_id).toMatch(/^[a-f0-9]{32}$/);
   await expect(page.getByRole('button', { name: 'Speichern', exact: true })).toBeDisabled();
 }
@@ -35,11 +36,25 @@ test('office manual scoring over LAN HTTP and automatic queue in both modes', as
       has: page.getByText(`Office player ${n}`, { exact: true }),
     }).click();
   }
-  await manualScore(page, 'doubles');
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await manualScore(page, 'doubles', 1);
+    await manualScore(page, 'doubles', 2);
+    expect(await page.locator('main > div.overflow-y-auto').evaluate((element) => element.scrollWidth)).toBe(width);
+  }
+  await page.setViewportSize({ width: 667, height: 320 });
   await page.getByRole('button', { name: 'Einstellungen', exact: true }).click();
+  const settings = page.getByRole('dialog');
+  await expect(settings.getByRole('button', { name: 'Schließen' })).toBeVisible();
+  for (let n = 0; n < 8; n++) {
+    await page.keyboard.press('Tab');
+    expect(await settings.evaluate((element) => element.contains(document.activeElement) ||
+      document.activeElement === document.body)).toBe(true);
+  }
   await page.getByRole('button', { name: '1v1', exact: true }).click();
   await page.getByRole('button', { name: 'Schließen', exact: true }).click();
-  await manualScore(page, 'singles');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await manualScore(page, 'singles', 2);
 
   await page.getByRole('link', { name: 'Warteliste' }).click();
   for (let n = 1; n <= 4; n++) {
@@ -50,6 +65,15 @@ test('office manual scoring over LAN HTTP and automatic queue in both modes', as
     await page.getByRole('button', { name: 'Warteliste starten' }).click();
     await page.getByLabel('Tore Team 1').fill('5');
     await page.getByLabel('Tore Team 2').fill('3');
+    if (mode === 'doubles') {
+      await page.route(/\/api\/play$/, (route) => route.fulfill({ status: 503, json: { detail: 'Offline' } }));
+      await expect(page.getByRole('alert')).toContainText('Verbindung unterbrochen', { timeout: 18000 });
+      await expect(page.getByLabel('Tore Team 2')).toHaveValue('3');
+      await page.unroute(/\/api\/play$/);
+      await page.reload();
+      await expect(page.getByLabel('Tore Team 1')).toHaveValue('5');
+      await expect(page.getByLabel('Tore Team 2')).toHaveValue('3');
+    }
     await page.getByRole('button', { name: 'Warteliste pausieren' }).click();
     await expect(page.getByRole('button', { name: 'Warteliste starten' })).toBeVisible();
     const response = responseTo(page, /\/api\/play\/assignments\/\d+\/result$/);
@@ -178,4 +202,19 @@ test('late import preview cannot replace the selected file', async ({ page }) =>
   } finally {
     releaseFirst();
   }
+});
+
+test('history distinguishes an unavailable server from empty results', async ({ page }) => {
+  await page.goto('/login');
+  await login(page, 'Office admin');
+  await page.route(/\/api\/matches\?/, (route) =>
+    route.fulfill({ status: 503, json: { detail: 'Unavailable' } }));
+  await page.goto('/stats/games');
+  await expect(page.getByRole('alert')).toContainText('Spiele konnten nicht geladen werden', {
+    timeout: 15000,
+  });
+  await expect(page.getByText('Keine Spiele', { exact: true })).toHaveCount(0);
+  await page.unroute(/\/api\/matches\?/);
+  await page.getByRole('button', { name: 'Erneut versuchen' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

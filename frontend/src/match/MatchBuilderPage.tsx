@@ -437,10 +437,56 @@ export default function MatchBuilderPage() {
     );
   }
 
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 639px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 639px)');
+    const update = () => setCompact(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
   return (
     <DndContext sensors={sensors} onDragEnd={onDragEnd} autoScroll={false}>
     <div className="mx-auto h-full max-w-5xl overflow-y-auto">
       <div className="flex flex-col gap-3 px-3 pb-3 pt-3 md:px-6">
+        {compact ? <section className="grid gap-3" aria-label="Spielaufstellung">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="min-h-11 rounded border border-line px-2 text-sm" onClick={() => setSettingsOpen(true)}>Einstellungen</button>
+            {mode === 'doubles' && <button type="button" className="min-h-11 rounded border border-line px-2 text-sm"
+              disabled={!complete || balance.isPending} onClick={onBalance}>Teams ausgleichen</button>}
+            <button type="button" className="grid h-11 w-11 place-items-center rounded border border-line text-pitch disabled:opacity-50"
+              aria-label="Aufstellung vorlesen" disabled={!complete} onClick={onSpeak}><SpeakerIcon /></button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {([1, 2] as const).map((team) => <section key={team} className="min-w-0 rounded-xl border border-line p-2">
+              <h2 className="mb-2 text-center font-semibold">Team {team}</h2>
+              <TeamColumn team={team} mode={mode} slots={slots} usersById={usersById}
+                armed={armed} teamRating={team === 1 ? team1Rating : team2Rating}
+                isWinner={loserTeam !== null && loserTeam !== team} hasBall={ballTeam === team}
+                onSlotTap={onSlotTap} />
+              <button type="button" className="mt-2 min-h-11 w-full rounded border border-line text-sm aria-pressed:bg-pitch aria-pressed:text-white"
+                aria-pressed={loserTeam === (3 - team)}
+                onClick={() => { setLoserTeam(team === 1 ? 2 : 1); setLoserScore(null); }}>
+                Team {team} gewinnt
+              </button>
+            </section>)}
+          </div>
+          <label className="text-sm">Tore der Verliererseite
+            <input type="number" inputMode="numeric" min={0} max={effectiveGoalsToWin - 1}
+              className="ml-2 w-20 rounded border border-line bg-surface p-2"
+              disabled={loserTeam === null} value={loserScore ?? ''}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                setLoserScore(event.target.value && Number.isInteger(value) && value >= 0 &&
+                  value < effectiveGoalsToWin ? value : null);
+              }} />
+          </label>
+          {!complete || !isSet ? <p className="text-sm text-ink2">Aufstellung, Sieger und Endstand auswählen. Das Siegerteam erhält {effectiveGoalsToWin} Tore.</p>
+            : <p className="text-sm">{team1Score} : {team2Score}
+              {loserTeam !== null && loserScore !== null && preview.data && ` · Elo ${Math.round(lookupTeamDelta(loserTeam, loserScore, 1) ?? 0)} / ${Math.round(lookupTeamDelta(loserTeam, loserScore, 2) ?? 0)}`}</p>}
+          <button type="button" className="min-h-11 rounded-lg bg-pitch text-white disabled:opacity-50"
+            disabled={!complete || !isSet || commit.isPending} onClick={commitMatch}>Speichern</button>
+        </section> :
         <Pitch
           mode={mode}
           slots={slots}
@@ -472,7 +518,7 @@ export default function MatchBuilderPage() {
           team2Score={team2Score}
           isCommitting={commit.isPending}
           onCommit={commitMatch}
-        />
+        />}
 
         {commit.isError && (
           <p className="text-sm text-red-600">{(commit.error as Error).message}</p>

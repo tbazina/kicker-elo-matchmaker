@@ -109,16 +109,13 @@ def release(db: Session, assignment: m.Assignment) -> None:
     db.flush()
 
 
-def _draw_tournament(db: Session, event: m.Tournament, occupied: list[m.Assignment]) -> None:
+def _draw_state(db: Session, event: m.Tournament, occupied: list[m.Assignment]):
     underway = [a for a in occupied if a.tournament_id == event.id]
-    if event.state == "closing" and not underway:
-        event.state = "finished"
-    if event.state != "running":
-        return
+    matches = list(event_results(db, event.id))
     tables = [t for t in event.tables if t not in {a.table_name for a in occupied}]
     busy = {p["user_id"] for a in occupied for p in a.players}
     counted, visits = Counter(), Counter()
-    for match in event_results(db, event.id):
+    for match in matches:
         for p in match.players:
             counted[p.user_id] += 1
             visits[p.user_id, match.table_name] += 1
@@ -136,12 +133,53 @@ def _draw_tournament(db: Session, event: m.Tournament, occupied: list[m.Assignme
         .order_by(m.Entrant.user_id)
     )
     eligible = [e for e in entrants if counted[e.user_id] < event.target]
+    available = [e for e in eligible if e.user_id not in busy]
+    underway_ids = {p["user_id"] for assignment in underway for p in assignment.players}
+    hold = None
+    idle = {e.user_id for e in available}
+    if (
+        event.state == "running"
+        and event.dispatch_mode == "regroup"
+        and len(tables) == 1
+        and len(idle) == 4
+        and any(e.user_id in underway_ids for e in eligible)
+    ):
+        previous = max(
+            (game for game in matches if game.table_name == tables[0]),
+            key=lambda game: game.id,
+            default=None,
+        )
+        if previous and idle == {p.user_id for p in previous.players}:
+            hold = {"table_name": tables[0], "player_ids": sorted(idle)}
+    return underway, tables, counted, visits, eligible, available, hold
+
+
+def regroup_hold(db: Session, org: int):
+    event = db.scalar(
+        select(m.Tournament).where(
+            m.Tournament.organization_id == org,
+            m.Tournament.state == "running",
+            m.Tournament.dispatch_mode == "regroup",
+        )
+    )
+    if event:
+        return _draw_state(db, event, active_assignments(db, org))[-1]
+    return None
+
+
+def _draw_tournament(
+    db: Session, event: m.Tournament, occupied: list[m.Assignment], *, force: bool = False
+) -> None:
+    if event.state == "closing" and not any(a.tournament_id == event.id for a in occupied):
+        event.state = "finished"
+    if event.state != "running":
+        return
+    underway, tables, counted, visits, eligible, available, hold = _draw_state(db, event, occupied)
     if len(eligible) < 4 and not underway:
         event.state = "finished"
         return
-    available = [e for e in eligible if e.user_id not in busy]
     count = min(len(tables), len(available) // 4) * 4
-    if not count:
+    if not count or (hold and not force):
         return
     seed = randbits(48)
     rng = Random(seed)
@@ -171,7 +209,7 @@ def _draw_tournament(db: Session, event: m.Tournament, occupied: list[m.Assignme
         reserve(db, event.organization_id, event.id, table, "doubles", event.goals, game, audit)
 
 
-def fill_tables(db: Session, org: int) -> None:
+def fill_tables(db: Session, org: int, *, force: bool = False) -> None:
     from .routers.settings_router import _get_goals_to_win
 
     db.flush()
@@ -182,7 +220,7 @@ def fill_tables(db: Session, org: int) -> None:
         )
     )
     if event:
-        _draw_tournament(db, event, active_assignments(db, org))
+        _draw_tournament(db, event, active_assignments(db, org), force=force)
 
     office = db.get(m.OfficeQueue, org)
     if not office or not office.enabled:
@@ -191,6 +229,11 @@ def fill_tables(db: Session, org: int) -> None:
     if any(a.table_name == OFFICE_TABLE for a in occupied):
         return
     busy = {p["user_id"] for a in occupied for p in a.players}
+    hold = regroup_hold(db, org)
+    if hold:
+        if hold["table_name"] == OFFICE_TABLE:
+            return
+        busy.update(hold["player_ids"])
     entries = db.scalars(
         select(m.QueueEntry)
         .join(m.User)

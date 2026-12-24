@@ -118,8 +118,13 @@ export default function GamesListPage() {
       </div>
 
       <div className="flex-1 px-3 py-3">
+        {matchesQ.isError && matchesQ.data && <p role="alert">
+          Angezeigte Spiele sind möglicherweise veraltet. <button onClick={() => matchesQ.refetch()}>Erneut versuchen</button>
+        </p>}
         {matchesQ.isLoading && !matchesQ.data ? (
           <div className="text-center text-sm text-ink2">Lädt …</div>
+        ) : matchesQ.isError && !matchesQ.data ? (
+          <p role="alert">Spiele konnten nicht geladen werden. <button onClick={() => matchesQ.refetch()}>Erneut versuchen</button></p>
         ) : items.length === 0 ? (
           <div className="text-center text-sm text-ink2">Keine Spiele</div>
         ) : (

@@ -7,7 +7,7 @@ import type { User } from '../api/types';
 
 export default function AppLayout({ user }: { user: User | null }) {
   const navItem =
-    'flex-1 py-3 text-center text-sm font-medium border-t-2 border-transparent';
+    'min-w-0 flex-1 px-1 py-3 text-center text-sm font-medium border-t-2 border-transparent';
   const navActive = 'border-pitch text-ink';
   const navInactive = 'text-ink2';
 
@@ -35,7 +35,7 @@ export default function AppLayout({ user }: { user: User | null }) {
       <main className="flex-1 overflow-hidden">
         <Outlet />
       </main>
-      <nav className="flex flex-wrap border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
+      <nav className="grid grid-cols-3 sm:flex sm:flex-wrap border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
         <NavLink
           to="/"
           end
@@ -66,7 +66,7 @@ export default function AppLayout({ user }: { user: User | null }) {
             to={`/stats/users/${user.id}`}
             className={({ isActive }) => `${navItem} ${isActive ? navActive : navInactive}`}
           >
-            {user.name.split(' ')[0]}
+            Profil
           </NavLink>
         ) : (
           <NavLink

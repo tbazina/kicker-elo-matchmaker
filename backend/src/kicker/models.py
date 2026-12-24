@@ -166,6 +166,7 @@ class Tournament(Base):
     tables: Mapped[list[str]] = mapped_column(JSON)
     goals: Mapped[int]
     target: Mapped[int]
+    dispatch_mode: Mapped[str] = mapped_column(default="immediate", server_default="immediate")
     state: Mapped[str] = mapped_column(default="draft")
 
 

@@ -173,3 +173,96 @@ def test_draw_minimizes_table_repeats_across_full_batch():
     visits = Counter({(0, "B"): 1, (4, "B"): 10})
     assignment = list(draw.table_assignments(games, ["A", "B"], visits, Random(0)))
     assert assignment == [("B", games[0]), ("A", games[1])]
+
+
+@pytest.mark.parametrize("release", ["score", "draw-now"])
+def test_regroup_waits_and_protects_shared_table(admin_client, session_factory, release):
+    ids = roster(session_factory, 8)
+    response = admin_client.post(
+        "/api/play/events",
+        json={
+            "name": "Regroup",
+            "player_ids": ids,
+            "tables": ["Table 1", "Table 2"],
+            "goals": 5,
+            "target": 3,
+            "dispatch_mode": "regroup",
+        },
+    )
+    assert response.status_code == 201
+    event = response.json()["id"]
+    assert admin_client.post(f"/api/play/events/{event}/start").status_code == 200
+    first, second = sorted(assignments(admin_client), key=lambda game: game["table_name"])
+    assert score(admin_client, first["id"]).status_code == 200
+    board = admin_client.get("/api/play").json()
+    assert board["regroup_hold"]["table_name"] == "Table 1"
+    assert len(board["assignments"]) == 1
+    assert (
+        admin_client.put("/api/play/office", json={"enabled": True, "mode": "singles"}).status_code
+        == 200
+    )
+    for player in first["players"]:
+        uid = player["user_id"]
+        assert admin_client.put(f"/api/play/office/players/{uid}?present=true").status_code == 200
+    assert len(assignments(admin_client)) == 1
+    if release == "score":
+        assert score(admin_client, second["id"]).status_code == 200
+    else:
+        assert admin_client.post(f"/api/play/events/{event}/draw-now").status_code == 200
+        assert admin_client.post(f"/api/play/events/{event}/draw-now").status_code == 409
+    assert len(assignments(admin_client)) == 2
+    assert all(game["tournament_id"] == event for game in assignments(admin_client))
+
+
+def test_regroup_does_not_wait_for_players_reaching_target(admin_client, session_factory):
+    ids = roster(session_factory, 8)
+    response = admin_client.post(
+        "/api/play/events",
+        json={
+            "name": "Regroup finish",
+            "player_ids": ids,
+            "tables": ["Table 1", "Table 2"],
+            "goals": 5,
+            "target": 2,
+            "dispatch_mode": "regroup",
+        },
+    )
+    event = response.json()["id"]
+    assert admin_client.post(f"/api/play/events/{event}/start").status_code == 200
+    first, second = assignments(admin_client)
+    assert score(admin_client, first["id"]).status_code == 200
+    assert score(admin_client, second["id"]).status_code == 200
+    for game in assignments(admin_client):
+        assert score(admin_client, game["id"]).status_code == 200
+        assert admin_client.get("/api/play").json()["regroup_hold"] is None
+    detail = admin_client.get(f"/api/play/events/{event}").json()
+    assert detail["state"] == "finished"
+    assert all(row["games"] == 2 for row in detail["standings"])
+
+
+def test_regroup_score_and_override_do_not_double_book(admin_client, session_factory):
+    ids = roster(session_factory, 8)
+    response = admin_client.post(
+        "/api/play/events",
+        json={
+            "name": "Concurrent regroup",
+            "player_ids": ids,
+            "tables": ["Table 1", "Table 2"],
+            "goals": 5,
+            "target": 3,
+            "dispatch_mode": "regroup",
+        },
+    )
+    event = response.json()["id"]
+    assert admin_client.post(f"/api/play/events/{event}/start").status_code == 200
+    first, second = assignments(admin_client)
+    assert score(admin_client, first["id"]).status_code == 200
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        result = pool.submit(score, admin_client, second["id"])
+        override = pool.submit(admin_client.post, f"/api/play/events/{event}/draw-now")
+        assert result.result().status_code == 200
+        assert override.result().status_code in (200, 409)
+    games = assignments(admin_client)
+    assert len({game["table_name"] for game in games}) == len(games)
+    assert len({p["user_id"] for game in games for p in game["players"]}) == len(games) * 4
+    assert admin_client.get("/api/matches").json()["total"] == 2
