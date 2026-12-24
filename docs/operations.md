@@ -2,6 +2,8 @@
 
 ## Development
 
+For exact install and startup commands on Debian 12, including restored snapshots, see [Run Kicker on Debian 12](run-on-debian.md).
+
 Use Python 3.12, uv, and Node 24. Run these in separate terminals.
 
 ```sh
