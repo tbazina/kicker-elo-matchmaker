@@ -97,3 +97,38 @@ export KICKER_PUBLIC_BASE_URL=http://192.168.1.50:5173
 ```
 
 For plain HTTP on the LAN, check that a restored backend environment does not require HTTPS-only cookies. Use this setup on a trusted local network. For a permanent HTTPS service, see [fresh deployment](operations.md#fresh-deployment).
+
+## Back up the database on another PC and copy it here
+
+On the PC running Kicker, install the SQLite command-line tool if needed.
+
+```bash
+sudo apt install -y sqlite3
+```
+
+In a terminal on that PC, create a timestamped backup and check it. If the backend sets a custom `KICKER_DATABASE_URL`, use the SQLite file it points to in place of `storage/kicker.db`.
+
+```bash
+cd "$HOME/git/kicker-elo-matchmaker/backend"
+
+snapshot="$HOME/kicker-analysis-$(date +%Y%m%d-%H%M%S).db"
+sqlite3 -readonly storage/kicker.db ".backup '$snapshot'"
+sqlite3 -readonly "$snapshot" 'PRAGMA quick_check;'
+printf '%s\n' "$snapshot"
+```
+
+The check should print `ok`. SQLite creates a consistent backup even while Kicker is running. Transfer the resulting snapshot file.
+
+On the PC where you want to analyse the backup, create the destination directory.
+
+```bash
+mkdir -p "$HOME/git/kicker-elo-matchmaker/logs/analysis"
+```
+
+If that PC accepts SSH connections, run this from the same terminal where you created the backup. Replace `USER` and `DESTINATION_IP` with the destination login name and LAN address.
+
+```bash
+scp "$snapshot" "USER@DESTINATION_IP:git/kicker-elo-matchmaker/logs/analysis/"
+```
+
+You can also use a USB drive or file manager to copy the snapshot into `~/git/kicker-elo-matchmaker/logs/analysis/`. Git ignores this directory, and the copy stays separate from the database used to run Kicker.
