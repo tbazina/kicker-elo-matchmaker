@@ -195,3 +195,34 @@ def test_history_filters_compare_instants_in_utc(admin_client):
         assert response.status_code == 200
         assert response.json()["total"] == 1
         assert response.json()["items"][0]["created_at"] == "2026-03-20T11:00:00Z"
+
+
+def test_empty_export_returns_an_actionable_message(admin_client):
+    response = admin_client.get("/api/results/export")
+    assert response.status_code == 409
+    assert response.json() == {"detail": "No results to export"}
+
+
+def test_table_aliases_match_history_and_performance_before_pagination(admin_client):
+    base = _portable_singles("Alias")
+    games = [
+        {**base, "created_at": f"2026-03-01T12:0{i}:00Z", "table_name": table}
+        for i, table in enumerate(["Fábi", "fÁbi", "Other"])
+    ]
+    imported = admin_client.post("/api/results/import", json={"version": 1, "matches": games})
+    assert imported.status_code == 200, imported.text
+    for offset, label in enumerate(["fábi", " FÁBI "]):
+        history = admin_client.get(
+            "/api/matches",
+            params={
+                "limit": 1,
+                "offset": offset,
+                "table": label,
+            },
+        ).json()
+        assert history["total"] == 2
+        assert history["items"][0]["table_name"] == ["fÁbi", "Fábi"][offset]
+    performance = admin_client.get("/api/stats/performance", params={"table": "FÁBI"}).json()
+    assert len(performance) == 2 and all(r["games"] == 2 for r in performance)
+    assert admin_client.get("/api/stats/performance/options").json()["tables"] == ["Fábi", "Other"]
+    assert admin_client.get("/api/matches?table=unknown").json()["total"] == 0

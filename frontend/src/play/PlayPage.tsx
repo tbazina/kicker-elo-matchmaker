@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import Modal from '../components/Modal';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { useCanManage, useMe, useOrganisationScope, useUsers } from '../api/hooks';
 import type { MatchPlayerInput, Mode, PlayerDisplay } from '../api/types';
 import { formatShortDate } from '../utils/date';
@@ -193,7 +193,10 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
   const [includeArchived, setIncludeArchived] = useState(false);
   const [tables, setTables] = useState('Table 1, Table 2');
   const [newMode, setNewMode] = useState<Dispatch>();
-  const drawRequest = useRef<{ eventId: number; key: string }>();
+  const [showSetup, setShowSetup] = useState(false);
+  const [target, setTarget] = useState('5');
+  const [ranking, setRanking] = useState<keyof typeof rankings>('fair_dyp');
+  const setupName = useRef<HTMLInputElement>(null);
   const action = usePlayMutation();
   const [eventId, setEventId] = useState<number>();
   const [selected, setSelected] = useState<number[]>([]);
@@ -221,6 +224,9 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
       }
     } catch {}
   }, [draftPrefix, board.data, board.isFetchedAfterMount, board.isSuccess, board.isFetching]);
+  useEffect(() => {
+    if (showSetup) setupName.current?.focus();
+  }, [showSetup]);
   if (board.error && !board.data) return <p role="alert" className="p-4">
     Could not load the table status. <button onClick={() => board.refetch()}>Try again</button>
   </p>;
@@ -252,7 +258,7 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
     <div className="mx-auto w-full max-w-5xl space-y-4 p-4 [overflow-wrap:anywhere]">
       <h1 className="text-xl font-semibold">{office ? 'Queue' : 'Tournaments'}</h1>
       {board.error && <p role="alert">Connection interrupted. The table status may be out of date. <button onClick={() => board.refetch()}>Try again</button></p>}
-      {action.error && <p role="alert" className="text-red-600">{action.error.message}</p>}
+      {action.error && (!showSetup || activeEvent) && <p role="alert" className="text-red-600">{action.error.message}</p>}
       {office ? <>
         {!officeGame && (board.data.regroup_hold?.table_name === queue.table || assignments.some((game) => game.table_name === queue.table && game.tournament_id !== null))
           ? <p className={panel}>The table is reserved for the tournament.</p>
@@ -289,44 +295,12 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
         </select>}
         <label className="text-sm"><input type="checkbox" checked={includeArchived}
           onChange={(e) => setIncludeArchived(e.target.checked)} /> Include archived</label>
+        {canManage && !activeEvent && <button className={primary}
+          type="button" aria-expanded={showSetup} onClick={() => {
+            action.reset();
+            setShowSetup(!showSetup);
+          }}>{showSetup ? 'Close setup' : 'New tournament'}</button>}
         </div>
-        {canManage && !activeEvent && <form className={panel} onSubmit={(e) => {
-          e.preventDefault();
-          if (!roster.data) return;
-          const fields = new FormData(e.currentTarget);
-          action.mutate({ method: 'post', path: '/api/play/events', body: {
-            name: fields.get('name'), tables: String(fields.get('tables')).split(',').map((table) => table.trim()),
-            goals: Number(fields.get('goals')), target: Number(fields.get('target')), player_ids: selected,
-            dispatch_mode: fields.get('dispatch'), ranking_rule: fields.get('ranking'),
-          } }, { onSuccess: (data) => { setEventId((data as { id: number }).id); setSelected([]); } });
-        }}>
-          <h2 className="font-semibold">Create tournament</h2>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label>Name <input className={`${control} w-full`} name="name" required maxLength={128} /></label>
-            <label>Tables (comma-separated) <input className={`${control} w-full`} name="tables" required value={tables} onChange={(e) => setTables(e.target.value)} /></label>
-            <label>Goals to win <input className={`${control} w-full`} name="goals" type="number" min={1} max={99} defaultValue={5} required /></label>
-            <label>Games per player <input className={`${control} w-full`} name="target" type="number" min={1} max={99} defaultValue={5} required /></label>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label>Draw mode <select name="dispatch" className={`${control} w-full`}
-              value={newMode ?? defaultMode} onChange={(e) => setNewMode(e.target.value as Dispatch)}>
-              {Object.entries(modes).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-            </select></label>
-            <label>Ranking rule <select name="ranking" className={`${control} w-full`} defaultValue="fair_dyp">
-              {Object.entries(rankings).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-            </select></label>
-          </div>
-          <fieldset>
-            <legend>Participants ({selected.length})</legend>
-            {rosterWarning}
-            <div className="flex flex-wrap gap-2">
-              {people.map((p) => <label key={p.id} className={control}><input type="checkbox"
-                checked={selected.includes(p.id)} onChange={(e) => setSelected(e.target.checked
-                  ? [...selected, p.id] : selected.filter((id) => id !== p.id))} /> {p.name}</label>)}
-            </div>
-          </fieldset>
-          <button className={primary} disabled={!roster.data || selected.length < 4 || action.isPending}>Create</button>
-        </form>}
         {!events.length && !canManage && <p>There are no tournaments yet. <a href="/office">Go to the queue</a></p>}
         {event.error && <p role="alert">{event.error.message}</p>}
         {detail && <>
@@ -343,7 +317,7 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
               {detail.result_count > 0 && <button className={control}
                 onClick={() => setHistoryAction('void')}>Void results</button>}
             </>}
-            {canManage && controls.map((type) => <button key={type} className={control} disabled={action.isPending}
+            {canManage && controls.map((type) => <button key={type} className={control} disabled={action.isPending || (type === 'start' && detail.target === 1 && detail.ranking_rule === 'fair_dyp')}
               onClick={() => type === 'close' ? setConfirmClose(true) : send('post', `/events/${detail.id}/${type}`)}>{labels[type]}</button>)}
           </div>
           <Modal open={confirmClose} onClose={() => setConfirmClose(false)} title="End the draw?">
@@ -388,26 +362,14 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
             {detail.state === 'draft' && <label>Ranking rule <select className={control}
               value={detail.ranking_rule} disabled={action.isPending}
               onChange={(e) => send('patch', `/events/${detail.id}`, { ranking_rule: e.target.value })}>
-              {Object.entries(rankings).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+              {Object.entries(rankings).map(([value, name]) => <option key={value} value={value}
+                disabled={detail.target === 1 && value === 'fair_dyp'}>{name}</option>)}
             </select></label>}
+            {detail.state === 'draft' && detail.target === 1 && detail.ranking_rule === 'fair_dyp' &&
+              <p className="text-sm">Select Win Rate before starting this one-game tournament.</p>}
           </div>}
-          {detail.state === 'running' && <div className={panel}>
-            <p>{detail.draw_status.free_tables.length} free tables · {detail.draw_status.available_players} available players</p>
-            {detail.draw_status.waiting && <p>{detail.draw_status.hold_reason
-              ? holdReasons[detail.draw_status.hold_reason] : 'Waiting for another table to improve the draw.'}
-              {detail.draw_status.hold_until && <> Automatic draw by {new Date(detail.draw_status.hold_until)
-                .toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.</>}
-            </p>}
-            {canManage && (detail.dispatch_mode === 'manual' || detail.draw_status.waiting) &&
-              <button className={primary} disabled={action.isPending || !detail.draw_status.can_draw}
-                onClick={() => {
-                  if (drawRequest.current?.eventId !== detail.id) drawRequest.current = {
-                    eventId: detail.id, key: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
-                  };
-                  action.mutate({ method: 'post', path: `/api/play/events/${detail.id}/draw-now`,
-                    body: { request_id: drawRequest.current.key } }, { onSuccess: () => { drawRequest.current = undefined; } });
-                }}>{detail.dispatch_mode === 'manual' ? 'Draw next games' : 'Draw now'}</button>}
-          </div>}
+          <DrawPanel key={detail.id} event={detail} scope={scope}
+            canManage={canManage} busy={action.isPending || board.isError || event.isError} />
           {detail.state !== 'finished' && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {detail.tables.map((table) => {
               const game = eventGames.find((a) => a.table_name === table);
@@ -447,6 +409,50 @@ function PlayBoard({ office, scope }: { office: boolean; scope: ReturnType<typeo
           </section>}
           {!detail.voided && <Standings event={detail} name={eventPlayerName} />}
         </>}
+        {canManage && !activeEvent && showSetup && <form className={panel} onSubmit={(e) => {
+          e.preventDefault();
+          if (!roster.data) return;
+          const fields = new FormData(e.currentTarget);
+          action.mutate({ method: 'post', path: '/api/play/events', body: {
+            name: fields.get('name'), tables: String(fields.get('tables')).split(',').map((table) => table.trim()),
+            goals: Number(fields.get('goals')), target: Number(fields.get('target')), player_ids: selected,
+            dispatch_mode: fields.get('dispatch'), ranking_rule: Number(target) === 1 ? 'win_rate' : ranking,
+          } }, { onSuccess: (data) => { setEventId((data as { id: number }).id); setSelected([]); setShowSetup(false); } });
+        }}>
+          <h2 className="font-semibold">Create tournament</h2>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label>Name <input className={`${control} w-full`} name="name" ref={setupName} required maxLength={128} /></label>
+            <label>Tables (comma-separated) <input className={`${control} w-full`} name="tables" required value={tables} onChange={(e) => setTables(e.target.value)} /></label>
+            <label>Goals to win <input className={`${control} w-full`} name="goals" type="number" min={1} max={99} defaultValue={5} required /></label>
+            <label>Games per player <input className={`${control} w-full`} name="target" type="number" min={1} max={99} value={target}
+              onChange={(e) => setTarget(e.target.value)} required /></label>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label>Draw mode <select name="dispatch" className={`${control} w-full`}
+              value={newMode ?? defaultMode} onChange={(e) => setNewMode(e.target.value as Dispatch)}>
+              {Object.entries(modes).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+            </select></label>
+            <label>Ranking rule <select name="ranking" className={`${control} w-full`} value={Number(target) === 1 ? 'win_rate' : ranking}
+              aria-describedby={Number(target) === 1 ? 'one-game-note' : undefined}
+              onChange={(e) => setRanking(e.target.value as keyof typeof rankings)}>
+              {Object.entries(rankings).map(([value, name]) => <option key={value} value={value} disabled={Number(target) === 1 && value === 'fair_dyp'}>{name}</option>)}
+            </select></label>
+          </div>
+          {Number(target) === 1 && <p className="text-sm" id="one-game-note">
+            Win Rate is selected for one-game tournaments. Fair DYP needs at least two results for numbered places.
+          </p>}
+          <fieldset>
+            <legend>Participants ({selected.length})</legend>
+            {rosterWarning}
+            <div className="flex flex-wrap gap-2">
+              {people.map((p) => <label key={p.id} className={control}><input type="checkbox"
+                checked={selected.includes(p.id)} onChange={(e) => setSelected(e.target.checked
+                  ? [...selected, p.id] : selected.filter((id) => id !== p.id))} /> {p.name}</label>)}
+            </div>
+          </fieldset>
+          {action.error && <p role="alert">{action.error.message}</p>}
+          <button className={primary} disabled={!roster.data || selected.length < 4 || action.isPending}>Create</button>
+        </form>}
       </>}
     </div>
   </div>;
@@ -490,10 +496,29 @@ function Standings({ event, name }: { event: EventDetails; name: (id: number) =>
       ? 'Sorted by fair points per game, opponent strength, then average goal difference. Numbered places start after two games.'
       : 'Sorted by win percentage, then average goal difference.'}</p>
     {!event.standings.length ? <p>No results yet.</p> : <>
-      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Tournament standings">
+      {fair && event.state === 'finished' && event.standings.every((row) => row.rank === null) &&
+        <p className="text-sm">All results are provisional. A player needs two games for a numbered place.</p>}
+      <ol className="divide-y divide-line sm:hidden" aria-label="Tournament standings">
+        {event.standings.map((row) => <li className="space-y-2 py-2 text-sm" key={row.user_id}>
+          <div className="flex items-start justify-between gap-2">
+            <span className="font-semibold">{name(row.user_id)}
+              {event.player_display?.[row.user_id]?.inactive && <span className="text-ink2"> · Inactive</span>}</span>
+            <span className="shrink-0 whitespace-nowrap">{row.rank === null ? 'Provisional' : `#${row.rank}`}</span>
+          </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            <span>{row.games} {row.games === 1 ? 'game' : 'games'}</span>
+            <span className="whitespace-nowrap">{row.wins}–{row.losses} W–L</span>
+            <span className="whitespace-nowrap">{(100 * row.win_rate).toFixed(1)}% wins</span>
+            <span>Avg goal diff. {row.average_goal_difference.toFixed(2)}</span>
+            {fair && <><span>Fair points/game {row.fair_points.toFixed(2)}{row.points_penalty > 0 && '*'}</span>
+              <span>Opponent strength {row.buchholz.toFixed(2)}</span></>}
+          </div>
+        </li>)}
+      </ol>
+      <div className="hidden overflow-x-auto sm:block" tabIndex={0} role="region" aria-label="Tournament standings">
         <table className="w-full min-w-[22rem] text-left text-sm [&_td]:p-1 [&_th]:p-1">
           <thead><tr><th>Place</th><th>Player</th><th>W–L</th><th>Games</th><th>Win %</th><th>Avg goal diff.</th>
-            {fair && <><th>Fair points</th><th>Opponent strength</th></>}</tr></thead>
+            {fair && <><th>Fair points/game</th><th>Opponent strength</th></>}</tr></thead>
           <tbody>{event.standings.map((row) => <tr className="border-t border-line" key={row.user_id}>
             <td>{row.rank ?? 'Provisional'}</td><td>{name(row.user_id)}
               {event.player_display?.[row.user_id]?.inactive && <span className="text-ink2"> · Inactive</span>}</td>
@@ -519,5 +544,106 @@ function Standings({ event, name }: { event: EventDetails; name: (id: number) =>
         </ul>
       </details>
     </>}
+  </section>;
+}
+
+type DrawReceipt = { assignment_ids: number[] };
+
+function DrawPanel({ event, scope, canManage, busy }: {
+  event: EventDetails;
+  scope: ReturnType<typeof useOrganisationScope>;
+  canManage: boolean;
+  busy: boolean;
+}) {
+  const client = useQueryClient();
+  const storageKey = `kicker:draw:${scope.key}:${event.id}`;
+  const eventPath = `/api/play/events/${event.id}`;
+  const [requestId, setRequestId] = useState<string | undefined>(() => {
+    try { return sessionStorage.getItem(storageKey) ?? undefined; } catch { return undefined; }
+  });
+  const ended = event.state === 'closing' || event.state === 'finished';
+  const [message, setMessage] = useState('');
+  const [rejection, setRejection] = useState('');
+  const mutation = useMutation({
+    mutationFn: (id: string) => api.post<DrawReceipt>(`${eventPath}/draw-now`, { request_id: id }, scope.override),
+    onSuccess: (receipt, id) => {
+      client.setQueryData(['draw-receipt', storageKey, id, false], receipt);
+    },
+    onError: async (error) => {
+      if (!(error instanceof ApiError) || error.status !== 409) return;
+      setRejection(error.message);
+      try { sessionStorage.removeItem(storageKey); } catch {}
+      setRequestId(undefined);
+      await client.invalidateQueries({ queryKey: ['play'] });
+    },
+  });
+  const receipt = useQuery({
+    queryKey: ['draw-receipt', storageKey, requestId, ended],
+    queryFn: () => api.get<DrawReceipt>(`${eventPath}/draw-requests/${encodeURIComponent(requestId ?? '')}`, scope.override),
+    enabled: canManage && !!requestId && !mutation.isPending,
+    refetchInterval: (query) => query.state.data?.assignment_ids.length ? false : 2000,
+    retry: false,
+  });
+  const published = !!receipt.data?.assignment_ids.length;
+  const closedWithoutDraw = ended && receipt.isSuccess && !published;
+  useEffect(() => {
+    if (!requestId || (!published && !closedWithoutDraw)) return;
+    let active = true;
+    // Keep the draw control busy until both board queries have refreshed.
+    const refresh = published ? client.invalidateQueries({ queryKey: ['play'] }) : Promise.resolve();
+    refresh.then(() => {
+      try {
+        if (sessionStorage.getItem(storageKey) === requestId) sessionStorage.removeItem(storageKey);
+      } catch {}
+      if (active) {
+        setRequestId(undefined);
+        if (published) setMessage('Draw published.');
+      }
+    });
+    return () => { active = false; };
+  }, [client, published, closedWithoutDraw, requestId, storageKey]);
+
+  const status = event.draw_status;
+  const running = event.state === 'running';
+  const canTrigger = canManage && running && (event.dispatch_mode === 'manual' || status.waiting);
+  const retryReady = !!requestId && receipt.isSuccess && !published;
+  if (!running && !(canManage && requestId)) return null;
+
+  let pendingMessage = 'Checking the draw …';
+  if (mutation.isPending) {
+    pendingMessage = 'Publishing draw …';
+  } else if (published) {
+    pendingMessage = 'Draw published. Refreshing tables …';
+  } else if (receipt.isError) {
+    pendingMessage = 'Could not check the draw. The app will check again when it connects.';
+  } else if (retryReady) {
+    pendingMessage = canTrigger && status.can_draw
+      ? 'The draw has not been confirmed. Retry when you are ready.'
+      : 'Waiting for a draw to become available. The app will keep checking.';
+  }
+
+  return <section className={panel} aria-label="Tournament draw">
+    {running && <>
+      <p>{status.free_tables.length} free {status.free_tables.length === 1 ? 'table' : 'tables'} · {status.available_players} available {status.available_players === 1 ? 'player' : 'players'}</p>
+      {status.waiting && <p>{status.hold_reason
+        ? holdReasons[status.hold_reason] : 'Waiting for another table to improve the draw.'}
+        {status.hold_until && <> Automatic draw by {new Date(status.hold_until)
+          .toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.</>}
+      </p>}
+    </>}
+    {canManage && requestId && <p role="status" className="text-sm">{pendingMessage}</p>}
+    {message && <p role="status" className="text-sm">{message}</p>}
+    {rejection && <p role="alert" className="text-sm">{rejection}</p>}
+    {canTrigger && <button className={primary} disabled={busy || mutation.isPending || !status.can_draw || (!!requestId && !retryReady)}
+      onClick={() => {
+        const id = requestId ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+        try { sessionStorage.setItem(storageKey, id); } catch {}
+        setRequestId(id);
+        setMessage('');
+        setRejection('');
+        mutation.mutate(id);
+      }}>
+      {retryReady ? 'Retry draw' : event.dispatch_mode === 'manual' ? 'Draw next games' : 'Draw now'}
+    </button>}
   </section>;
 }

@@ -252,3 +252,19 @@ def test_avatar_reupload_deletes_previous(admin_client, admin_user):
     assert new_file != old_file
     assert not os.path.exists(old_path)
     assert os.path.exists(os.path.join(get_settings().storage_dir, "avatars", new_file))
+
+
+def test_organisation_deletion_preserves_inactive_roster(admin_client):
+    org = admin_client.post("/api/organizations", json={"name": "Inactive roster"}).json()["id"]
+    guest = admin_client.post(f"/api/users?org_id={org}", json={"name": "Inactive guest"}).json()[
+        "user"
+    ]
+    assert admin_client.delete(f"/api/users/{guest['id']}").status_code == 204
+    assert admin_client.get(f"/api/users?org_id={org}").json() == []
+    blocked = admin_client.delete(f"/api/organizations/{org}")
+    assert blocked.status_code == 409
+    assert "roster records or history" in blocked.json()["detail"]
+    empty = admin_client.post("/api/organizations", json={"name": "Empty organisation"}).json()[
+        "id"
+    ]
+    assert admin_client.delete(f"/api/organizations/{empty}").status_code == 204

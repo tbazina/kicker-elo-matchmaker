@@ -87,6 +87,8 @@ def export(
             .order_by(m.Match.created_at, m.Match.id)
         )
     )
+    if not games:
+        raise HTTPException(409, "No results to export")
     ids = {game.event_id for game in games if game.event_id is not None}
     events = (
         list(

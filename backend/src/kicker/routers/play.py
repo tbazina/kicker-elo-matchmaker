@@ -1,7 +1,7 @@
 from datetime import UTC
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -25,7 +25,7 @@ class TournamentIn(BaseModel):
     goals: int = Field(ge=1, le=99)
     target: int = Field(ge=1, le=99)
     dispatch_mode: Literal["manual", "balanced", "immediate", "regroup"] | None = None
-    ranking_rule: Ranking = "fair_dyp"
+    ranking_rule: Ranking | None = None
 
 
 class TournamentSettings(BaseModel):
@@ -63,6 +63,38 @@ def event_for(db: Session, org: int, event_id: int) -> m.Tournament:
     if event is None or event.organization_id != org:
         raise HTTPException(404, "Tournament not found")
     return event
+
+
+def validate_ranking(ranking: Ranking, target: int) -> None:
+    if ranking == "fair_dyp" and target < 2:
+        raise HTTPException(
+            422, "Fair DYP needs at least two games per player. Use Win Rate for one."
+        )
+
+
+def draw_assignment_ids(db: Session, event_id: int, request_id: str) -> list[int]:
+    return list(
+        db.scalars(
+            select(m.Assignment.id)
+            .where(
+                m.Assignment.tournament_id == event_id,
+                m.Assignment.draw["request_id"].as_string() == request_id,
+            )
+            .order_by(m.Assignment.id)
+        )
+    )
+
+
+@router.get("/events/{event_id}/draw-requests/{request_id}")
+def draw_receipt(
+    event_id: int,
+    request_id: Annotated[str, Path(min_length=1, max_length=80)],
+    _: m.User = Depends(auth.require_moderator_or_admin),
+    org: int = Depends(auth.get_org_id),
+    db: Session = Depends(get_db),
+):
+    event_for(db, org, event_id)
+    return dict(assignment_ids=draw_assignment_ids(db, event_id, request_id))
 
 
 @router.get("")
@@ -211,6 +243,8 @@ def create_event(
         )
     ):
         raise HTTPException(409, "Finish the current tournament first")
+    ranking = payload.ranking_rule or ("win_rate" if payload.target == 1 else "fair_dyp")
+    validate_ranking(ranking, payload.target)
     name = payload.name.strip()
     tables = [t.strip() for t in payload.tables]
     if (
@@ -232,7 +266,7 @@ def create_event(
         goals=payload.goals,
         target=payload.target,
         dispatch_mode=payload.dispatch_mode or ("manual" if len(tables) > 1 else "immediate"),
-        ranking_rule=payload.ranking_rule,
+        ranking_rule=ranking,
         draw_version=2 if payload.dispatch_mode == "regroup" else 3,
         created_at=m.utcnow(),
     )
@@ -316,27 +350,24 @@ def control_event(
         )
     if action == "draw-now":
         request_id = payload.request_id if payload else None
-        if (
-            request_id
-            and db.scalar(
-                select(m.Assignment.id)
-                .where(
-                    m.Assignment.tournament_id == event_id,
-                    m.Assignment.draw["request_id"].as_string() == request_id,
-                )
-                .limit(1)
-            )
-            is not None
-        ):
-            return dict(state=event.state)
+        previous = draw_assignment_ids(db, event_id, request_id) if request_id else []
+        if previous:
+            return dict(state=event.state, assignment_ids=previous)
         status = activity.draw_status(db, event)
         if not status["can_draw"] or not (event.dispatch_mode == "manual" or status["waiting"]):
             raise HTTPException(
                 409, "A draw is not ready. Check free tables and available players."
             )
         activity.fill_tables(db, org, force=True, request_id=request_id)
+        assignment_ids = draw_assignment_ids(db, event_id, request_id) if request_id else None
         db.commit()
-        return dict(state=event.state)
+        return (
+            dict(state=event.state, assignment_ids=assignment_ids)
+            if request_id
+            else dict(
+                state=event.state,
+            )
+        )
     transitions = {
         ("draft", "start"): "running",
         ("running", "pause"): "paused",
@@ -348,6 +379,8 @@ def control_event(
     state = transitions.get((event.state, action))
     if state is None:
         raise HTTPException(409, "That action is unavailable in the current state")
+    if action == "start":
+        validate_ranking(event.ranking_rule, event.target)
     event.state = state
     event.hold_until = None
     activity.fill_tables(db, org)
@@ -436,6 +469,7 @@ def update_event(
     if event.state in ("closing", "finished") or (payload.ranking_rule and event.state != "draft"):
         raise HTTPException(409, "These settings cannot be changed in the current state")
     if payload.ranking_rule:
+        validate_ranking(payload.ranking_rule, event.target)
         event.ranking_rule = payload.ranking_rule
     if payload.dispatch_mode and (
         event.dispatch_mode != payload.dispatch_mode or event.draw_version == 2

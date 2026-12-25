@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 from .. import activity, auth, results, schemas
 from .. import models as m
 from ..db import begin_write, get_db
+from ..tournament_draw import table_key
 
 router = APIRouter(prefix="/api/matches", tags=["matches"])
 
@@ -105,6 +106,23 @@ def _utc_bound(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo is not None else value
 
 
+def table_labels(db: Session, org: int) -> dict[str, list[str]]:
+    labels: dict[str, list[str]] = {}
+    for label in db.scalars(
+        select(m.Match.table_name)
+        .where(
+            m.Match.organization_id == org,
+            m.Match.voided.is_(False),
+            m.Match.table_name.is_not(None),
+        )
+        .distinct()
+        .order_by(m.Match.table_name)
+    ):
+        if key := table_key(label):
+            labels.setdefault(key, []).append(label)
+    return labels
+
+
 @router.get("")
 def list_matches(
     actor: m.User | None = Depends(auth.public_or_user),
@@ -125,10 +143,11 @@ def list_matches(
     for column, value in (
         (m.Match.mode, mode),
         (m.Match.event_id, event_id),
-        (m.Match.table_name, table),
     ):
         if value is not None:
             filters.append(column == value)
+    if key := table_key(table):
+        filters.append(m.Match.table_name.in_(table_labels(db, org_id).get(key, [])))
     if user_id is not None:
         filters.append(m.Match.players.any(m.MatchPlayer.user_id == user_id))
     if after is not None:

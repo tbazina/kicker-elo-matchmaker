@@ -46,7 +46,9 @@ The office queue uses `Table 1`. Include that exact table name in a tournament i
 
 ## Live tournament play
 
-Manual Draw is preselected for tournaments with multiple tables. Start the event, then use **Draw next games** when you want to fill the free tables together. For more rotation, wait for the other tables to finish before drawing. An organiser can score or cancel any assigned game while waiting.
+Manual Draw is preselected for tournaments with multiple tables. Start the event, then use **Draw next games** when you want to fill the free tables together. For more rotation, wait for the other tables to finish before drawing. An organiser can score or cancel any assigned game while waiting. If a draw loses its response, the board checks whether the games were published. Use **Retry draw** when the previous draw remains unconfirmed and a table is available.
+
+Use **New tournament** to open setup. A one-game target selects Win Rate. Fair DYP needs at least two results for a numbered place.
 
 Immediate Automatic starts a draw whenever enough players and a table are free. Balanced Automatic can wait up to one minute when another table finishing could improve the draw. The server handles the deadline even if the board is closed. **Draw now** advances a waiting draw. Switch modes on the tournament board for subsequent games. A running tournament that uses the shared `Table 1` gets priority for its next draw. An office game already there can finish and save its score.
 
@@ -60,7 +62,9 @@ Take a consistent SQLite backup and test startup with a copy as described in [th
 
 ## Results transfer
 
-From the results page, an organiser can export JSON or choose a JSON file for an import preview. Check the names and game count, then confirm. The destination must have no results or active assignments. Version 2 files identify people by source-scoped player keys, then match their names to the destination roster using SQLite name rules. For example, ASCII case differences match, and Šime and šime remain separate. New names become passwordless roster entries. A retry of the same committed file returns the original receipt.
+History and Performance use the same table picker. Capitalisation differences in saved table names are included under the same table.
+
+From the results page, an organiser can export JSON or choose a JSON file for an import preview. Export uses all current results in the organisation. An organisation with zero exportable results shows **No results to export**. Check the names and game count, then confirm. The destination must have no results or active assignments. Version 2 files identify people by source-scoped player keys, then match their names to the destination roster using SQLite name rules. For example, ASCII case differences match, and Šime and šime remain separate. New names become passwordless roster entries. A retry of the same committed file returns the original receipt.
 
 The version 2 file has a top-level `version` and a `matches` array. Put matches in their original order when timestamps tie. Every match has `mode`, `goals_to_win`, `team1_score`, `team2_score`, a timezone-qualified `created_at`, and `players`. A player entry contains a stable `player_key` unique within the export, `name`, `team` (1 or 2), and `position` (`singles`, `attacker`, or `defender`). A `singles` game has one player per team. A `doubles` game has an attacker and defender per team. Optional `table_name`, `event_name`, and `event_key` identify the setting. Use the same event key and name for games in the same doubles tournament. Use the same player key for each appearance of a player in the export. Version 1 name-only files are accepted when names identify players unambiguously. Score imports rebuild Elo using the destination formula. Do not put accounts, passwords, tokens, or avatar files in a results bundle.
 

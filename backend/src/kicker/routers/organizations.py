@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import auth, models, schemas
-from ..db import get_db
+from ..db import begin_write, get_db
 
 router = APIRouter(prefix="/api/organizations", tags=["organizations"])
 
@@ -69,20 +70,20 @@ def delete_organization(
     _: models.User = Depends(auth.require_admin),
     db: Session = Depends(get_db),
 ) -> None:
+    begin_write(db)
     org = db.get(models.Organization, org_id)
     if org is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
     if org_id == 1:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot delete the Default organization")
-    user_count = (
-        db.query(models.User)
-        .filter(models.User.organization_id == org_id, models.User.deleted_at.is_(None))
-        .count()
-    )
-    if user_count > 0:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            f"Organization still has {user_count} active user(s)",
-        )
+    conflict = "This organisation has roster records or history and cannot be deleted."
+    if db.scalar(select(models.User.id).where(models.User.organization_id == org_id).limit(1)):
+        raise HTTPException(409, conflict)
     db.delete(org)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        if "FOREIGN KEY constraint failed" not in str(error.orig):
+            raise
+        raise HTTPException(409, conflict) from None

@@ -23,7 +23,7 @@ def run(storage: str) -> None:
     password = hash_password("browser-test-password")
     groups = (
         "Office", "Tournament", "Import", "Recovery", "Shared", "North", "South", "Lineup",
-        "Visitors", "Targets", "Restore", "Away", "Archive", "Rotation",
+        "Visitors", "Targets", "Restore", "Away", "Archive", "Rotation", "Draw recovery", "Quick cup",
     )
     with SessionLocal() as db:
         for i, group in enumerate(groups, start=1):

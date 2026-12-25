@@ -107,6 +107,8 @@ test('organizer scores and corrects a tournament result while another table play
   await page.goto('/');
   await login(page, 'Tournament admin');
   await page.getByRole('link', { name: 'Tournaments' }).click();
+  await page.getByRole('button', { name: 'New tournament' }).click();
+  await expect(page.getByLabel('Name', { exact: true })).toBeFocused();
   await page.getByLabel('Name', { exact: true }).fill('Browser Cup ' + 'Championship'.repeat(7));
   for (let n = 1; n <= 8; n++) {
     await page.getByRole('checkbox', { name: `Tournament player ${n}`, exact: true }).check();
@@ -312,7 +314,7 @@ test.describe('history date and URL filters', () => {
     await page.goto(`/stats/games?event_id=1&page=2&mode=doubles&user_id=${player.id}&table=Table+1&after=2026-03-29&before=2026-03-30`);
     await expect(page.getByRole('combobox', { name: 'Player', exact: true })).toHaveValue(String(player.id));
     await expect(page.getByLabel('From', { exact: true })).toHaveValue('29/03/2026');
-    await page.getByLabel('Table', { exact: true }).fill('Unsubmitted table');
+    await page.getByRole('combobox', { name: 'Table', exact: true }).selectOption('');
     const filtered = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return url.pathname === '/api/matches' && !url.searchParams.has('event_id')
@@ -324,7 +326,7 @@ test.describe('history date and URL filters', () => {
       user_id: String(player.id), mode: 'doubles', offset: '0',
       after: '2026-03-29T00:00:00.000Z', before: '2026-03-29T23:00:00.000Z',
     });
-    await expect(page.getByLabel('Table', { exact: true })).toHaveValue('Unsubmitted table');
+    await expect(page.getByRole('combobox', { name: 'Table', exact: true })).toHaveValue('');
     await page.goBack();
     await expect(page.getByRole('link', { name: 'All Tournaments' })).toBeVisible();
     await page.goForward();
@@ -834,6 +836,7 @@ test('tournament standings preserve a removed entrant’s name and rank', async 
   await page.getByLabel('Team 2 goals').fill('3');
   await page.getByRole('button', { name: 'Save result' }).click();
   await expect(page.getByRole('heading', { name: 'Archive Cup · Finished' })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
   const leaderboard = page.getByRole('table');
   const before = leaderboard.getByRole('row').filter({ hasText: entrants[0].name });
   const cells = await before.getByRole('cell').allTextContents();
@@ -843,6 +846,8 @@ test('tournament standings preserve a removed entrant’s name and rank', async 
   const inactive = leaderboard.getByRole('row').filter({ hasText: `${entrants[0].name} · Inactive` });
   await expect(inactive).toBeVisible();
   await expect(inactive.getByRole('cell')).toHaveText([cells[0], `${entrants[0].name} · Inactive`, ...cells.slice(2)]);
+  await page.getByRole('button', { name: 'New tournament' }).click();
+  await expect(page.getByRole('checkbox', { name: entrants[1].name, exact: true })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: entrants[0].name, exact: true })).toHaveCount(0);
 });
 
@@ -903,7 +908,31 @@ test('organiser draws manually, adds a player, and archives a finished Fair DYP 
     await table.getByRole('button', { name: 'Save result' }).click();
   }
   await expect(page.getByRole('heading', { name: 'Rotation Cup · Finished' })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'Provisional' })).toHaveCount(8);
+  await expect(page.getByRole('heading', { name: 'Create tournament' })).toHaveCount(0);
+  for (const theme of ['Dark', 'Light']) {
+    await page.getByRole('link', { name: 'Game', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog');
+    await settings.getByRole('button', { name: theme, exact: true }).click();
+    await settings.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('link', { name: 'Tournaments', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Rotation Cup · Finished' })).toBeVisible();
+    expect(await page.locator('html').evaluate(el => el.classList.contains('dark'))).toBe(theme === 'Dark');
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      if (width < 640) {
+        const standings = page.getByRole('list', { name: 'Tournament standings' });
+        await expect(standings.getByText('Provisional', { exact: true })).toHaveCount(8);
+        await expect(standings.getByText(/Fair points\/game/)).toHaveCount(8);
+        expect(await standings.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(width - 32);
+      } else {
+        await expect(page.getByRole('columnheader', { name: 'Fair points/game' })).toBeVisible();
+        await expect(page.getByRole('cell', { name: 'Provisional' })).toHaveCount(8);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Archive tournament' }).click();
   await page.getByRole('button', { name: 'Confirm archive' }).click();
   await expect(page.getByRole('heading', { name: 'Rotation Cup · Finished' })).toHaveCount(0);
@@ -917,4 +946,91 @@ test('organiser draws manually, adds a player, and archives a finished Fair DYP 
   await expect(page.getByText(/Avg opponent Elo/).filter({ visible: true })).toHaveCount(4);
   await page.setViewportSize({ width: 320, height: 768 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test('a lost draw is retried once by the organiser and confirms even when its response is lost', async ({ page }) => {
+  await page.goto('/tournaments');
+  await login(page, 'Draw recovery admin');
+  const users = await (await page.request.get('/api/users')).json() as { id: number; name: string }[];
+  const result = await page.request.post('/api/play/events', { data: {
+    name: 'Retry Cup', tables: ['Fabi', 'Garlando'], goals: 5, target: 4,
+    player_ids: users.filter(u => u.name.startsWith('Draw recovery player')).map(u => u.id),
+  } });
+  expect(result.status()).toBe(201);
+  await page.reload();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const pattern = /\/draw-now$/;
+  let requestId = '';
+  await page.route(pattern, async (route) => {
+    requestId = route.request().postDataJSON().request_id;
+    await route.abort();
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Draw next games' }).click();
+  await expect(page.getByRole('button', { name: 'Retry draw' })).toBeEnabled();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Retry draw' })).toBeEnabled();
+  expect((await (await page.request.get('/api/play')).json()).assignments).toHaveLength(0);
+  await page.route(pattern, async (route) => {
+    expect(route.request().postDataJSON().request_id).toBe(requestId);
+    expect((await route.fetch()).ok()).toBe(true);
+    await route.abort();
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Retry draw' }).click();
+  await expect(page.getByText('Draw published.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save result' })).toHaveCount(2);
+  const table = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Fabi', exact: true }) });
+  await table.getByLabel('Team 1 goals').fill('5');
+  await table.getByLabel('Team 2 goals').fill('2');
+  await table.getByRole('button', { name: 'Save result' }).click();
+  const nextDraw = responseTo(page, pattern);
+  await page.getByRole('button', { name: 'Draw next games' }).click();
+  const response = await nextDraw;
+  expect(response.request().postDataJSON().request_id).not.toBe(requestId);
+  expect((await response.json()).assignment_ids).toHaveLength(1);
+  await expect(page.getByRole('button', { name: 'Save result' })).toHaveCount(2);
+  await table.getByLabel('Team 1 goals').fill('5');
+  await table.getByLabel('Team 2 goals').fill('1');
+  await table.getByRole('button', { name: 'Save result' }).click();
+  await page.route(pattern, (route) => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: 'Draw next games' }).click();
+  await expect(page.getByRole('button', { name: 'Retry draw' })).toBeEnabled();
+  await page.getByRole('button', { name: 'End the draw' }).click();
+  await page.getByRole('button', { name: 'Confirm ending the draw' }).click();
+  await expect(page.getByRole('region', { name: 'Tournament draw' })).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.startsWith('kicker:draw:')))).toBe(false);
+});
+
+test('one-game setup selects Win Rate and an empty export explains why', async ({ page }) => {
+  await page.goto('/stats/games');
+  await login(page, 'Quick cup admin');
+  await page.getByRole('button', { name: 'Import / Export' }).click();
+  await page.getByRole('button', { name: 'Export JSON' }).click();
+  await expect(page.getByRole('alert')).toHaveText('No results to export');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('link', { name: 'Tournaments' }).click();
+  const create = page.getByRole('button', { name: 'New tournament' });
+  await create.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Name', { exact: true })).toBeFocused();
+  await page.getByLabel('Name', { exact: true }).fill('One-game Cup');
+  await page.getByLabel('Tables (comma-separated)').fill('fabi');
+  const ranking = page.getByRole('combobox', { name: 'Ranking rule' });
+  await expect(ranking).toHaveValue('fair_dyp');
+  await page.getByLabel('Games per player').fill('1');
+  await expect(ranking).toHaveValue('win_rate');
+  await expect(page.getByText(/Fair DYP needs at least two results/)).toBeVisible();
+  for (let n = 1; n <= 4; n++) {
+    await page.getByRole('checkbox', { name: `Quick cup player ${n}`, exact: true }).check();
+  }
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByLabel('Team 1 goals').fill('5');
+  await page.getByLabel('Team 2 goals').fill('2');
+  await page.getByRole('button', { name: 'Save result' }).click();
+  await expect(page.getByRole('heading', { name: 'Standings · Win rate' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Tournament standings' }).getByText('#1', { exact: true })).toHaveCount(2);
+  await page.getByRole('link', { name: 'Results', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Table', exact: true }).selectOption('fabi');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await expect(page).toHaveURL(/table=fabi/);
 });

@@ -176,6 +176,16 @@ export const usePasswordTokenLookup = (token: string | null) =>
     retry: false,
   });
 
+export function usePerformanceOptions(enabled = true) {
+  const scope = useOrganisationScope();
+  return useQuery({
+    queryKey: ['performance-options', scope.key], enabled,
+    queryFn: () => api.get<{ events: { id: number; name: string }[]; tables: string[] }>(
+      '/api/stats/performance/options', scope.override,
+    ),
+  });
+}
+
 export const useMatches = (
   opts: { userId?: number; mode?: Mode; limit?: number; offset?: number; eventId?: number; table?: string; after?: string; before?: string; enabled?: boolean } = {},
 ) => {
@@ -214,6 +224,8 @@ export const useCreateMatch = (scope: ReturnType<typeof useOrganisationScope>) =
       qc.invalidateQueries({ queryKey: ['matches'] });
       qc.invalidateQueries({ queryKey: ['users'] });
       qc.invalidateQueries({ queryKey: ['settings'] });
+      qc.invalidateQueries({ queryKey: ['performance'] });
+      qc.invalidateQueries({ queryKey: ['performance-options'] });
     },
   });
 };

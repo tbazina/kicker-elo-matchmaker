@@ -2,7 +2,7 @@ import { dateFieldValue, formatDate as formatBritishDate, formatTime, formatWeek
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
-import { useCanManage, useMatches, useUsersById } from '../api/hooks';
+import { useCanManage, useMatches, usePerformanceOptions, useUsersById } from '../api/hooks';
 import type { Match, Mode, PlayerDisplay, User } from '../api/types';
 import ResultTools from './ResultTools';
 import MatchCard from '../match/MatchCard';
@@ -57,6 +57,8 @@ export default function GamesListPage() {
   allTournaments.delete('event_id');
   allTournaments.delete('page');
   const [transfer, setTransfer] = useState(false);
+  const options = usePerformanceOptions();
+  const selectedTable = params.get('table') ?? '';
   const matchesQ = useMatches({
     eventId: Number(params.get('event_id')) || undefined,
     userId: Number(params.get('user_id')) || undefined,
@@ -138,11 +140,14 @@ export default function GamesListPage() {
           setParams(next, { replace: true });
         }}>
           <PlayerFilter key={params.get('user_id')} selected={params.get('user_id') ?? ''} users={usersById} />
-          <label>Table <input key={params.get('table')} name="table" defaultValue={params.get('table') ?? ''} className="w-full rounded bg-surface p-1" /></label>
+          <TableFilter key={selectedTable} selected={selectedTable} tables={options.data?.tables ?? []} />
           <label>From <input key={`${dateReset}:${after}`} type="text" placeholder="DD/MM/YYYY" name="after" defaultValue={dateFieldValue(after)} className="w-full rounded bg-surface p-1" /></label>
           <label>Before <input key={`${dateReset}:${before}`} type="text" placeholder="DD/MM/YYYY" name="before" defaultValue={dateFieldValue(before)} className="w-full rounded bg-surface p-1" /></label>
           <button className="rounded border border-line p-1">Filter</button>
           {params.has('event_id') && <Link className="rounded border border-line p-1 text-center" to={`?${allTournaments}`}>All Tournaments</Link>}
+          {options.isError && <p role="alert" className="col-span-full">
+            Could not load the tables. <button type="button" className="underline" onClick={() => options.refetch()}>Try again</button>
+          </p>}
           {dateError && <p role="alert" className="col-span-full">{dateError}</p>}
           {urlDateError && <div className="col-span-full">
             <p role="alert">Invalid date filter in this link. {urlDateError}</p>
@@ -208,6 +213,16 @@ function PlayerFilter({ selected, users }: { selected: string; users: Record<num
       {Object.values(users).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
     </select></label>
   );
+}
+
+function TableFilter({ selected, tables }: { selected: string; tables: string[] }) {
+  const [table, setTable] = useState(selected);
+  return <label>Table <select name="table" value={table} onChange={(e) => setTable(e.target.value)}
+    className="w-full rounded bg-surface p-1">
+    <option value="">All tables</option>
+    {table && !tables.includes(table) && <option>{table}</option>}
+    {tables.map((name) => <option key={name}>{name}</option>)}
+  </select></label>;
 }
 
 function FilterTabs({ filter, onChange }: { filter: Filter; onChange: (f: Filter) => void }) {

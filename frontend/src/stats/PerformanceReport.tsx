@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { api } from '../api/client';
-import { useOrganisationScope } from '../api/hooks';
+import { useOrganisationScope, usePerformanceOptions } from '../api/hooks';
 
 interface Metrics {
   games: number;
@@ -21,11 +21,6 @@ interface PlayerMetrics extends Metrics {
   name: string;
   inactive: boolean;
   tables: (Metrics & { table: string })[];
-}
-
-interface FilterOptions {
-  events: { id: number; name: string }[];
-  tables: string[];
 }
 
 const field = 'w-full rounded-lg border border-line bg-surface p-2 text-sm';
@@ -47,10 +42,7 @@ export default function PerformanceReport({ userId }: { userId?: number }) {
 function Report({ userId, scope }: { userId?: number; scope: ReturnType<typeof useOrganisationScope> }) {
   const [open, setOpen] = useState(false);
   const [filters, setFilters] = useState('');
-  const options = useQuery({
-    queryKey: ['performance-options', scope.key], enabled: open,
-    queryFn: () => api.get<FilterOptions>('/api/stats/performance/options', scope.override),
-  });
+  const options = usePerformanceOptions(open);
   const params = new URLSearchParams(filters);
   if (userId) params.set('user_id', String(userId));
   const performance = useQuery({

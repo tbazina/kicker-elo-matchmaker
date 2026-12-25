@@ -339,6 +339,7 @@ def _draw_tournament(
     games = draw.lineups(selected, ratings, rng)
     audit = dict(
         version=2,
+        **({"request_id": request_id} if request_id else {}),
         seed=seed,
         selected=selected,
         available=[

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from .. import auth, models, results, schemas
 from ..db import get_db
 from ..tournament_draw import table_key
-from .matches import _utc_bound
+from .matches import _utc_bound, table_labels
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
 
@@ -159,22 +159,6 @@ def global_stats(
     }
 
 
-def _performance_tables(db: Session, org: int) -> dict[str, str]:
-    tables: dict[str, str] = {}
-    for table in db.scalars(
-        select(models.Match.table_name)
-        .where(
-            models.Match.organization_id == org,
-            models.Match.voided.is_(False),
-            models.Match.table_name.is_not(None),
-        )
-        .distinct()
-        .order_by(models.Match.table_name)
-    ):
-        tables.setdefault(table_key(table), table)
-    return tables
-
-
 @router.get("/performance/options")
 def performance_options(
     org: int = Depends(auth.get_org_id_public),
@@ -190,7 +174,7 @@ def performance_options(
     )
     return dict(
         events=[dict(id=uid, name=name) for uid, name in events],
-        tables=list(_performance_tables(db, org).values()),
+        tables=[labels[0] for labels in table_labels(db, org).values()],
     )
 
 
@@ -225,7 +209,9 @@ def performance(
         filters.append(models.Match.players.any(and_(*player_filters)))
     totals: dict[int, Counter] = defaultdict(Counter)
     splits: dict[int, dict[str, Counter]] = defaultdict(lambda: defaultdict(Counter))
-    table_names = _performance_tables(db, org)
+    labels = table_labels(db, org)
+    if key := table_key(table):
+        filters.append(models.Match.table_name.in_(labels.get(key, [])))
     matches = db.scalars(
         select(models.Match)
         .options(selectinload(models.Match.players))
@@ -234,8 +220,6 @@ def performance(
     )
     for match in matches:
         key = table_key(match.table_name)
-        if table and key != table_key(table):
-            continue
         ratings = {
             team: mean(p.rating_before for p in match.players if p.team == team) for team in (1, 2)
         }
@@ -276,7 +260,7 @@ def performance(
             inactive=display[uid].inactive,
             **metrics(row),
             tables=[
-                dict(table=table_names.get(key, "Unspecified table"), **metrics(split))
+                dict(table=labels.get(key, ["Unspecified table"])[0], **metrics(split))
                 for key, split in sorted(splits[uid].items())
             ],
         )

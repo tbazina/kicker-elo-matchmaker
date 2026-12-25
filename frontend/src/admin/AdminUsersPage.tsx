@@ -432,6 +432,7 @@ function OrgBar({
         <select
           value={currentOrgId}
           onChange={(e) => {
+            deleteOrg.reset();
             const v = Number(e.target.value);
             onSwitch(v === ownOrgId ? null : v);
           }}
@@ -468,12 +469,16 @@ function OrgBar({
             }}
             disabled={deleteOrg.isPending}
             className="rounded-lg bg-surface px-2 py-1.5 text-xs text-accent ring-1 ring-line disabled:opacity-50"
-            title="Delete"
+            aria-label="Delete organisation"
+            title="Delete organisation"
           >
             ✕
           </button>
         )}
       </div>
+      {deleteOrg.error && deleteOrg.variables === currentOrgId && <p role="alert" className="text-sm text-red-600">
+        {deleteOrg.error.message}
+      </p>}
       {adding && (
         <form onSubmit={onAdd} className="flex items-center gap-2">
           <input

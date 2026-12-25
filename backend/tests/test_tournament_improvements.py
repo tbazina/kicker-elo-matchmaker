@@ -267,3 +267,130 @@ def test_draw_replays_from_audit_inputs(admin_client, session_factory):
     )
     assert sorted(replay.games) == sorted((g["table_name"], g["players"]) for g in published)
     assert max(replay.gaps) <= replay.gap_limit
+
+
+def test_draw_receipt_survives_concurrent_retry_and_released_games(admin_client, session_factory):
+    event = event_path(admin_client, roster(session_factory, 10))
+    act(admin_client, event, "start")
+    receipt = f"{event}/draw-requests/same-draw"
+    assert admin_client.get(receipt).json() == {"assignment_ids": []}
+    assert not assignments(admin_client)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(
+            pool.map(
+                lambda _: act(admin_client, event, "draw-now", {"request_id": "same-draw"}),
+                range(2),
+            )
+        )
+    games = assignments(admin_client)
+    ids = [g["id"] for g in games]
+    assert len(ids) == 2
+    assert [r["assignment_ids"] for r in replies] == [ids, ids]
+    assert score(admin_client, ids[0]).status_code == 200
+    assert admin_client.post(f"/api/play/assignments/{ids[1]}/cancel").status_code == 200
+    assert admin_client.get(receipt).json() == {"assignment_ids": ids}
+    assert (
+        act(admin_client, event, "draw-now", {"request_id": "same-draw"})["assignment_ids"] == ids
+    )
+    assert not assignments(admin_client)
+
+
+def test_one_game_uses_win_rate_and_old_draft_needs_valid_ranking(admin_client, session_factory):
+    ids = roster(session_factory, 4)
+    settings = dict(name="Short event", player_ids=ids, goals=5, tables=["Fabi"], target=1)
+    rejected = admin_client.post("/api/play/events", json={**settings, "ranking_rule": "fair_dyp"})
+    assert rejected.status_code == 422
+    assert "two games" in rejected.json()["detail"]
+    event = event_path(admin_client, ids, tables=("Fabi",), target=1)
+    assert admin_client.get(event).json()["ranking_rule"] == "win_rate"
+    assert admin_client.patch(event, json={"ranking_rule": "fair_dyp"}).status_code == 422
+    with session_factory() as db:
+        db.get(models.Tournament, int(event.rsplit("/", 1)[1])).ranking_rule = "fair_dyp"
+        db.commit()
+    assert admin_client.post(f"{event}/start").status_code == 422
+    assert admin_client.get(event).json()["state"] == "draft"
+    assert admin_client.patch(event, json={"ranking_rule": "win_rate"}).status_code == 200
+    act(admin_client, event, "start")
+    (game,) = assignments(admin_client)
+    assert score(admin_client, game["id"]).status_code == 200
+    detail = admin_client.get(event).json()
+    assert detail["state"] == "finished"
+    assert [row["rank"] for row in detail["standings"]] == [1, 1, 3, 3]
+
+
+def test_two_tables_with_uneven_finishes_late_entry_and_pause(
+    admin_client,
+    session_factory,
+    monkeypatch,
+):
+    monkeypatch.setattr("kicker.activity.randbits", lambda _: 831)
+    ids = roster(session_factory, 11)
+    event = event_path(admin_client, ids[:10], target=5)
+    act(admin_client, event, "start")
+    counts = Counter()
+    pairs = set()
+    visits = {uid: set() for uid in ids}
+    last_quartet = {}
+    seen = set()
+    varied = False
+
+    def inspect_games():
+        nonlocal varied
+        games = assignments(admin_client)
+        used = [p["user_id"] for g in games for p in g["players"]]
+        assert len(used) == len(set(used))
+        assert len({g["table_name"] for g in games}) == len(games)
+        for game in games:
+            if game["id"] in seen:
+                continue
+            seen.add(game["id"])
+            table = game["table_name"]
+            group = {p["user_id"] for p in game["players"]}
+            assert all(counts[player] < 5 for player in group)
+            if table in last_quartet:
+                varied |= last_quartet[table] != group
+            last_quartet[table] = group
+            for team in (1, 2):
+                pairs.add(tuple(sorted(p["user_id"] for p in game["players"] if p["team"] == team)))
+            for player in group:
+                visits[player].add(table)
+        return games
+
+    def finish(game):
+        assert score(admin_client, game["id"], 5, game["id"] % 5).status_code == 200
+        counts.update(p["user_id"] for p in game["players"])
+
+    for _ in range(2):
+        act(admin_client, event, "draw-now")
+        for game in inspect_games():
+            finish(game)
+    act(admin_client, event, "draw-now")
+    first, slow = inspect_games()
+    pause = ids[0]
+    assert (
+        admin_client.patch(f"{event}/entrants/{pause}", json={"status": "paused"}).status_code
+        == 200
+    )
+    assert admin_client.post(f"{event}/entrants", json={"user_id": ids[-1]}).status_code == 201
+    finish(first)
+    act(admin_client, event, "draw-now")
+    fast = next(game for game in inspect_games() if game["id"] != slow["id"])
+    assert pause not in {p["user_id"] for p in fast["players"]}
+    finish(fast)
+    assert (
+        admin_client.patch(f"{event}/entrants/{pause}", json={"status": "active"}).status_code
+        == 200
+    )
+    # The second table is still playing across two results on the first table.
+    finish(slow)
+    for _ in range(12):
+        if not admin_client.get(event).json()["draw_status"]["can_draw"]:
+            break
+        act(admin_client, event, "draw-now")
+        for game in inspect_games():
+            finish(game)
+    assert varied and len(pairs) > 10
+    assert sum(len(tables) == 2 for tables in visits.values()) >= 9
+    assert 0 < counts[ids[-1]] <= 5
+    assert min(counts[uid] for uid in ids[:10]) >= 4
+    assert admin_client.get(event).json()["state"] == "finished"

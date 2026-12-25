@@ -237,11 +237,19 @@ def test_regroup_waits_and_protects_shared_table(admin_client, session_factory, 
         uid = player["user_id"]
         assert admin_client.put(f"/api/play/office/players/{uid}?present=true").status_code == 200
     assert len(assignments(admin_client)) == 1
+    event_url = f"/api/play/events/{event}"
     if release == "score":
         assert score(admin_client, second["id"]).status_code == 200
     else:
-        assert admin_client.post(f"/api/play/events/{event}/draw-now").status_code == 200
-        assert admin_client.post(f"/api/play/events/{event}/draw-now").status_code == 409
+        body = {"request_id": "legacy-override"}
+        draw_url = f"{event_url}/draw-now"
+        response = admin_client.post(draw_url, json=body)
+        assert response.status_code == 200
+        assert admin_client.get(f"{event_url}/draw-requests/legacy-override").json() == {
+            "assignment_ids": response.json()["assignment_ids"],
+        }
+        assert admin_client.post(draw_url, json=body).json() == response.json()
+        assert admin_client.post(draw_url).status_code == 409
     assert len(assignments(admin_client)) == 2
     assert all(game["tournament_id"] == event for game in assignments(admin_client))
 
