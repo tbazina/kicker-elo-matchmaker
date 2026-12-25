@@ -28,6 +28,7 @@ require_firejail() {
 }
 
 UV_BIN="$(command -v uv || true)"
+NODE_BIN="$(command -v node || true)"
 NPM_BIN="$(command -v npm || true)"
 NPX_BIN="$(command -v npx || true)"
 
@@ -69,6 +70,15 @@ cmd_dev() {
   if [[ -z "$UV_BIN" ]]; then echo "uv not found on PATH" >&2; exit 1; fi
   if [[ -z "$NPM_BIN" ]]; then echo "npm not found on PATH" >&2; exit 1; fi
   if [[ -z "$NPX_BIN" ]]; then echo "npx not found on PATH" >&2; exit 1; fi
+  if [[ -z "$NODE_BIN" ]]; then echo "Node.js 24 is required. See docs/run-on-debian.md." >&2; exit 1; fi
+
+  # Use the caller's Node executable directory ahead of the system Node.
+  SANDBOX_PATH="$(dirname "$NODE_BIN"):$SANDBOX_PATH"
+  if ! firejail "${FJ_OPTS[@]}" -- env PATH="$SANDBOX_PATH" \
+      bash -c '[[ "$(node --version 2>/dev/null)" == v24.* ]]'; then
+    echo "Node.js 24 must be available inside Firejail. See docs/run-on-debian.md." >&2
+    exit 1
+  fi
 
   mkdir -p "$LOGS"
 

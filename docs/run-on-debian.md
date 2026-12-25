@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 tbazina
+SPDX-License-Identifier: MIT
+-->
+
 # Run Kicker on Debian 12
 
 These commands are for a Debian 12 (Bookworm), x86-64 workstation with a restored checkout or a local copy of the repository. The development setup was verified with Python 3.12.15, uv 0.14.0, and Node.js 24.24.0.
@@ -43,13 +48,15 @@ mkdir -p storage
 uv sync --locked --python 3.12.15
 ```
 
+For optional local configuration, copy `.env.example` to `.env` in `backend` and adjust it before starting. The defaults also work for local development.
+
 **If you’re starting with an empty database**, create the first admin once. Enter a password of at least 12 characters when prompted.
 
 ```bash
 uv run --locked python -m kicker.bootstrap Admin
 ```
 
-**If you restored an existing Kicker database**, keep the matching avatar files and `backend/.env` if present. Make a consistent SQLite backup before starting the backend, since startup applies migrations. Skip bootstrap and sign in with the existing admin credentials.
+**If you restored an existing Kicker database**, keep the matching avatar files and `backend/.env` if present. Make a consistent SQLite backup before starting the backend, since startup applies migrations. Test the restored database in separate storage before switching the running installation. Skip bootstrap and sign in with the existing admin credentials.
 
 - The default database is `backend/storage/kicker.db` and the default avatar directory is `backend/storage/avatars/`.
 - If the restored configuration points elsewhere, verify that `KICKER_DATABASE_URL` and `KICKER_STORAGE_DIR` refer to the restored paths on this machine.
@@ -96,7 +103,7 @@ Open `http://<server-LAN-IP>:5173` on the other device. If you send password set
 export KICKER_PUBLIC_BASE_URL=http://192.168.1.50:5173
 ```
 
-For plain HTTP on the LAN, check that a restored backend environment does not require HTTPS-only cookies. Use this setup on a trusted local network. For a permanent HTTPS service, see [fresh deployment](operations.md#fresh-deployment).
+For plain HTTP on the LAN, set `KICKER_COOKIE_SECURE=false` in the local backend environment. Keep `KICKER_PUBLIC_MODE=false` to require sign-in. Use this setup on a trusted local network. For a permanent HTTPS service, see [fresh deployment](operations.md#fresh-deployment).
 
 ## Back up the database on another PC and copy it here
 
@@ -117,7 +124,7 @@ sqlite3 -readonly "$snapshot" 'PRAGMA quick_check;'
 printf '%s\n' "$snapshot"
 ```
 
-The check should print `ok`. SQLite creates a consistent backup even while Kicker is running. Transfer the resulting snapshot file.
+The check should print `ok`. SQLite creates a consistent backup even while Kicker is running. Transfer the resulting snapshot file. For a full restore, also copy the avatar directory and retain the settings needed to locate the restored storage. Keep the snapshot and any credentials outside Git.
 
 On the PC where you want to analyse the backup, create the destination directory.
 

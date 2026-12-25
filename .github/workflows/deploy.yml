@@ -47,6 +47,7 @@ jobs:
             --exclude='.venv/' --exclude='__pycache__/' --exclude='tests/' \
             --exclude='.pytest_cache/' --exclude='.ruff_cache/' backend/ "$target:$DEPLOY_ROOT/backend/"
           rsync -az --delete frontend/dist/ "$target:$DEPLOY_ROOT/frontend/dist/"
+          rsync -az LICENSE-SCOPE.md LICENSES "$target:$DEPLOY_ROOT/"
       - name: Install dependencies and restart
         run: |
           ssh "$DEPLOY_USER@$DEPLOY_HOST" \

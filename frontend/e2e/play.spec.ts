@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 tbazina
+// SPDX-License-Identifier: MIT
+
 import { expect, test, type Page } from '@playwright/test';
 
 const password = 'browser-test-password';

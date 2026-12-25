@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 tbazina
+# SPDX-License-Identifier: MIT
+
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC

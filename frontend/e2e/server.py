@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 tbazina
+# SPDX-License-Identifier: MIT
+
 """Start the browser tests with disposable SQLite storage and separate test organizations."""
 
 import os

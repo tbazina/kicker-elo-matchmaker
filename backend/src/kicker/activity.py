@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 tbazina
+# SPDX-License-Identifier: MIT
+
 from collections import Counter
 from datetime import UTC, timedelta
 from fractions import Fraction

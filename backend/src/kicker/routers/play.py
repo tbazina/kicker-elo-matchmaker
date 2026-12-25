@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 tbazina
+# SPDX-License-Identifier: MIT
+
 from datetime import UTC
 from typing import Annotated, Literal
 

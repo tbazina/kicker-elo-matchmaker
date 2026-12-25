@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 tbazina
+// SPDX-License-Identifier: MIT
+
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
