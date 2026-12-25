@@ -1,11 +1,14 @@
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
 
-from . import db
+from . import activity, db, models
 from .config import get_settings
 from .migrate import upgrade_database
 from .routers import auth as auth_router
@@ -15,6 +18,31 @@ from .routers import organizations as orgs_router
 from .routers import play, settings_router, transfer
 from .routers import stats as stats_router
 from .routers import users as users_router
+
+
+def dispatch_due_holds() -> None:
+    due = select(models.Tournament.organization_id).where(
+        models.Tournament.state == "running",
+        models.Tournament.dispatch_mode == "balanced",
+        models.Tournament.hold_until <= models.utcnow(),
+    )
+    with db.SessionLocal() as session:
+        orgs = list(session.scalars(due))
+    for org in orgs:
+        with db.SessionLocal() as session:
+            db.begin_write(session)
+            if session.scalar(due.where(models.Tournament.organization_id == org)) is not None:
+                activity.fill_tables(session, org)
+                session.commit()
+
+
+async def tournament_dispatcher() -> None:
+    while True:
+        await asyncio.sleep(1)
+        try:
+            await asyncio.to_thread(dispatch_due_holds)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not dispatch a waiting tournament")
 
 
 @asynccontextmanager
@@ -27,7 +55,13 @@ async def lifespan(_: FastAPI):
         if session.get(Organization, 1) is None:
             session.add(Organization(id=1, name="Default"))
             session.commit()
-    yield
+    task = asyncio.create_task(tournament_dispatcher())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 def create_app() -> FastAPI:

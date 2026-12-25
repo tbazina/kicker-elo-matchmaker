@@ -26,6 +26,8 @@ def start_event(client, ids, table_count, target):
             "tables": [f"Table {i + 1}" for i in range(table_count)],
             "goals": 5,
             "target": target,
+            "dispatch_mode": "immediate",
+            "ranking_rule": "win_rate",
         },
     )
     assert response.status_code == 201, response.text

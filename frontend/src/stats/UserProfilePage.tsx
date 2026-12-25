@@ -13,6 +13,7 @@ import {
 import { useLogout, useMatches, useMe, useUserStats, useUsersById } from '../api/hooks';
 import type { Position, User } from '../api/types';
 import EditUserDialog from '../admin/EditUserDialog';
+import PerformanceReport from './PerformanceReport';
 import Avatar from '../match/Avatar';
 import { cssVar, useTheme } from '../theme';
 import { formatShortDate } from '../utils/date';
@@ -99,6 +100,8 @@ export default function UserProfilePage() {
         <RatingCard label="Defender" rating={user.rating_defender} totals={totals.defender} />
         <RatingCard label="Singles" rating={user.rating_singles} totals={totals.singles} />
       </div>
+
+      <PerformanceReport userId={id} />
 
       <div className="px-3">
         <div className="mb-2 text-xs uppercase tracking-wider text-ink2">Elo history</div>

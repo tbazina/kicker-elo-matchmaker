@@ -75,7 +75,7 @@ def manual_status(db: Session, org: int) -> ManualStatus:
     office_game = next(
         (game for game in assignments if game.table_name == activity.OFFICE_TABLE), None
     )
-    hold = activity.regroup_hold(db, org, assignments)
+    hold = activity.office_hold(db, org, assignments)
     queue = db.get(m.OfficeQueue, org)
     blocked_by = None
     if office_game is not None:

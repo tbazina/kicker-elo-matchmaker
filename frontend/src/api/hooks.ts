@@ -75,11 +75,12 @@ export const useLogout = () => {
   });
 };
 
-export function useUsers() {
+export function useUsers(includePending = false) {
   const scope = useOrganisationScope();
   return useQuery({
-    queryKey: ['users', scope.key],
-    queryFn: () => api.get<User[]>('/api/users', scope.override),
+    queryKey: ['users', scope.key, includePending],
+    queryFn: () => api.get<User[]>(includePending ? '/api/users?include_pending=true' : '/api/users', scope.override),
+    refetchInterval: includePending ? 3000 : false,
   });
 }
 
@@ -98,8 +99,12 @@ export const useCreateUser = () => {
 export const useDeleteUser = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) => api.delete<void>(`/api/users/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+    mutationFn: (id: number) => api.delete<{ pending: boolean } | undefined>(`/api/users/${id}`),
+    onSuccess: () => {
+      for (const key of ['users', 'play', 'leaderboard', 'manual-status', 'global-stats']) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
   });
 };
 

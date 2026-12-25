@@ -94,6 +94,6 @@ export const api = {
   post: <T>(path: string, body?: unknown, override?: number | null) => request<T>('POST', path, body, override),
   postForm: <T>(path: string, form: FormData) => requestForm<T>('POST', path, form),
   put: <T>(path: string, body?: unknown, override?: number | null) => request<T>('PUT', path, body, override),
-  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
-  delete: <T>(path: string) => request<T>('DELETE', path),
+  patch: <T>(path: string, body?: unknown, override?: number | null) => request<T>('PATCH', path, body, override),
+  delete: <T>(path: string, override?: number | null) => request<T>('DELETE', path, undefined, override),
 };

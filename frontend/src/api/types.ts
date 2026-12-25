@@ -9,6 +9,7 @@ export interface User {
   avatar_url: string | null;
   role: Role;
   has_password: boolean;
+  deactivation_pending: boolean;
   organization_id: number;
   rating_attacker: number;
   rating_defender: number;

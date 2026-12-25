@@ -22,7 +22,7 @@ import Modal from '../components/Modal';
 import EditUserDialog from './EditUserDialog';
 
 export default function AdminUsersPage() {
-  const usersQ = useUsers();
+  const usersQ = useUsers(true);
   const me = useMe();
   const qc = useQueryClient();
   const isAdmin = me.data?.role === 'admin';
@@ -141,7 +141,7 @@ function UserRow({
 
   function onDelete(e: React.MouseEvent) {
     e.stopPropagation();
-    if (!confirm(`Remove ${user.name}? Their past games will be kept.`)) return;
+    if (!confirm(`Deactivate ${user.name}? Any assigned game can finish and past results will stay in history.`)) return;
     del.mutate(user.id);
   }
 
@@ -173,12 +173,14 @@ function UserRow({
               mod
             </span>
           )}
+          {user.deactivation_pending && <span className="ml-2 text-xs text-ink2">Deactivation pending</span>}
           {!user.has_password && (
             <span className="ml-2 text-[10px] uppercase tracking-wider text-ink2">
-              gast
+              guest
             </span>
           )}
         </div>
+        {del.error && <p role="alert" className="text-sm text-red-600">{del.error.message}</p>}
       </div>
       {canEdit && (
         <button
@@ -204,7 +206,8 @@ function UserRow({
           </button>
           <button
             onClick={onDelete}
-            disabled={del.isPending || isSelf}
+            disabled={del.isPending || isSelf || user.deactivation_pending}
+            aria-label={`Deactivate ${user.name}`}
             className="rounded-md bg-paper px-2 py-1 text-xs text-red-600 ring-1 ring-line disabled:opacity-50"
           >
             ×

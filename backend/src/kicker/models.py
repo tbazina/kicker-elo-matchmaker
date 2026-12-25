@@ -51,6 +51,7 @@ class User(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deactivation_pending: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -168,6 +169,16 @@ class Tournament(Base):
     target: Mapped[int]
     dispatch_mode: Mapped[str] = mapped_column(default="immediate", server_default="immediate")
     state: Mapped[str] = mapped_column(default="draft")
+    draw_version: Mapped[int] = mapped_column(default=2, server_default="2")
+    ranking_rule: Mapped[str] = mapped_column(default="win_rate", server_default="win_rate")
+    attendance_field: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
+    hold_until: Mapped[datetime | None]
+    hold_reason: Mapped[str | None]
+    created_at: Mapped[datetime | None]
+    archived_at: Mapped[datetime | None]
+    voided_at: Mapped[datetime | None]
+    voided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    void_reason: Mapped[str | None]
 
 
 class Entrant(Base):
@@ -176,6 +187,10 @@ class Entrant(Base):
     tournament_id: Mapped[int] = mapped_column(ForeignKey("tournaments.id"), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     withdrawn: Mapped[bool] = mapped_column(default=False)
+    removed: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
+    starter: Mapped[bool] = mapped_column(default=True, server_default=text("1"))
+    scheduling_offset: Mapped[int] = mapped_column(default=0, server_default="0")
+    draw_priority: Mapped[bool] = mapped_column(default=False, server_default=text("0"))
     waiting_since: Mapped[datetime] = mapped_column(default=utcnow)
 
 
@@ -206,6 +221,7 @@ class Assignment(Base):
     goals: Mapped[int]
     players: Mapped[list[dict]] = mapped_column(JSON)
     draw: Mapped[dict] = mapped_column(JSON)
+    published_at: Mapped[datetime | None]
     active: Mapped[bool] = mapped_column(default=True)
 
     __table_args__ = (

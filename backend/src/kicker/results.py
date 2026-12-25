@@ -5,23 +5,24 @@ from sqlalchemy.orm import Session, selectinload
 from . import elo, models, schemas
 
 
-def roster(db: Session, org: int, ids: list[int]) -> dict[int, models.User]:
-    users = db.scalars(
-        select(models.User).where(
-            models.User.id.in_(ids),
-            models.User.organization_id == org,
-            models.User.deleted_at.is_(None),
-        )
+def roster(
+    db: Session, org: int, ids: list[int], *, selectable: bool = False
+) -> dict[int, models.User]:
+    stmt = select(models.User).where(
+        models.User.id.in_(ids),
+        models.User.organization_id == org,
+        models.User.deleted_at.is_(None),
     )
+    if selectable:
+        stmt = stmt.where(models.User.deactivation_pending.is_(False))
+    users = db.scalars(stmt)
     by_id = {user.id: user for user in users}
     if set(ids) != by_id.keys():
         raise HTTPException(400, "Every player must be an active member of this organization")
     return by_id
 
 
-def player_display(
-    db: Session, org: int, ids: set[int]
-) -> dict[int, schemas.PlayerDisplay]:
+def player_display(db: Session, org: int, ids: set[int]) -> dict[int, schemas.PlayerDisplay]:
     if not ids:
         return {}
     rows = db.execute(

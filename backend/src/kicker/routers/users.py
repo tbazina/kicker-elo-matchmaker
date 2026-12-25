@@ -5,7 +5,7 @@ import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from PIL import Image, ImageOps
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -85,13 +85,15 @@ def _delete_avatar_file(url: str | None, storage_dir: str) -> None:
 def list_users(
     org_id: int = Depends(auth.get_org_id_public),
     db: Session = Depends(get_db),
+    include_pending: bool = False,
+    actor: models.User | None = Depends(auth.public_or_user),
 ) -> list[schemas.UserOut]:
-    rows = (
-        db.query(models.User)
-        .filter(models.User.deleted_at.is_(None), models.User.organization_id == org_id)
-        .order_by(models.User.name)
-        .all()
+    query = db.query(models.User).filter(
+        models.User.deleted_at.is_(None), models.User.organization_id == org_id,
     )
+    if not include_pending or not actor or actor.role not in ("admin", "moderator"):
+        query = query.filter(models.User.deactivation_pending.is_(False))
+    rows = query.order_by(models.User.name).all()
     return [schemas.UserOut.from_user(u) for u in rows]
 
 
@@ -168,7 +170,7 @@ def delete_user(
     user_id: int,
     actor: models.User = Depends(auth.require_moderator_or_admin),
     db: Session = Depends(get_db),
-) -> None:
+) -> Response:
     begin_write(db)
     if actor.id == user_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot delete yourself")
@@ -180,11 +182,14 @@ def delete_user(
             status.HTTP_403_FORBIDDEN, "Cannot delete users from other organizations"
         )
     if db.get(models.ReservedPlayer, user_id):
-        raise HTTPException(409, "Finish or cancel the assigned match before removing this player")
-    target.deleted_at = models.utcnow()
-    db.query(models.Session).filter(models.Session.user_id == user_id).delete()
+        target.deactivation_pending = True
+        activity.fill_tables(db, target.organization_id)
+        db.commit()
+        return Response('{"pending":true}', status_code=202, media_type="application/json")
+    activity.deactivate(db, target)
     activity.fill_tables(db, target.organization_id)
     db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/{user_id}/password")

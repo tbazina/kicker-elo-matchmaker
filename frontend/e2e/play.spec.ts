@@ -112,7 +112,8 @@ test('organizer scores and corrects a tournament result while another table play
     await page.getByRole('checkbox', { name: `Tournament player ${n}`, exact: true }).check();
   }
   await page.getByRole('button', { name: 'Create' }).click();
-  await page.getByRole('button', { name: 'Start' }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('button', { name: 'Draw next games' }).click();
   const table = page.getByRole('article').filter({
     has: page.getByRole('heading', { name: 'Table 1', exact: true }),
   });
@@ -499,7 +500,7 @@ test('shared-table conflicts are visible and long tournament labels fit the scor
 
   const longTable = 'ChampionshipTable'.repeat(4);
   const event = await page.request.post('/api/play/events', { data: {
-    name: 'Quarterfinals'.repeat(7), player_ids: ids.slice(2, 6), tables: ['Table 1', longTable], goals: 5, target: 3,
+    name: 'Quarterfinals'.repeat(7), dispatch_mode: 'immediate', player_ids: ids.slice(2, 6), tables: ['Table 1', longTable], goals: 5, target: 3,
   } });
   expect(event.status()).toBe(201);
   expect((await page.request.post(`/api/play/events/${(await event.json()).id}/start`)).ok()).toBe(true);
@@ -824,7 +825,7 @@ test('tournament standings preserve a removed entrant’s name and rank', async 
   const users = await (await page.request.get('/api/users')).json() as { id: number; name: string }[];
   const entrants = users.filter(user => user.name.startsWith('Archive player')).slice(0, 4);
   const event = await page.request.post('/api/play/events', { data: {
-    name: 'Archive Cup', player_ids: entrants.map(user => user.id), tables: ['Table 1'], goals: 5, target: 1,
+    name: 'Archive Cup', ranking_rule: 'win_rate', player_ids: entrants.map(user => user.id), tables: ['Table 1'], goals: 5, target: 1,
   } });
   expect(event.status()).toBe(201);
   expect((await page.request.post(`/api/play/events/${(await event.json()).id}/start`)).ok()).toBe(true);
@@ -869,4 +870,51 @@ test('reload drops a deleted organisation or a selection the account can no long
   await expect(page.getByRole('status')).toContainText('The saved organisation is unavailable.');
   await expect(page.getByText('Current organisation:', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
+});
+
+test('organiser draws manually, adds a player, and archives a finished Fair DYP event', async ({ page }) => {
+  await page.goto('/tournaments');
+  await login(page, 'Rotation admin');
+  const users = await (await page.request.get('/api/users')).json() as { id: number; name: string }[];
+  const entrants = users.filter(user => user.name.startsWith('Rotation player'));
+  const event = await page.request.post('/api/play/events', { data: {
+    name: 'Rotation Cup', player_ids: entrants.map(user => user.id),
+    tables: ['Fabi', 'Garlando'], goals: 5, target: 3,
+  } });
+  expect(event.status()).toBe(201);
+  await page.reload();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save result' })).toHaveCount(0);
+  await page.getByText('Add players', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Player', exact: true }).selectOption('new');
+  await page.getByLabel('Name', { exact: true }).fill('Rotation newcomer');
+  await page.getByRole('button', { name: 'Add player' }).click();
+  await expect(page.getByText('Rotation newcomer · 0/3 · Waiting')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Draw next games' }).click();
+  await expect(page.getByRole('button', { name: 'Save result' })).toHaveCount(2);
+  await page.getByRole('button', { name: 'End the draw' }).click();
+  await page.getByRole('button', { name: 'Confirm ending the draw' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  for (const name of ['Fabi', 'Garlando']) {
+    const table = page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    await table.getByLabel('Team 1 goals').fill('5');
+    await table.getByLabel('Team 2 goals').fill('2');
+    await table.getByRole('button', { name: 'Save result' }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'Rotation Cup · Finished' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Provisional' })).toHaveCount(8);
+  await page.getByRole('button', { name: 'Archive tournament' }).click();
+  await page.getByRole('button', { name: 'Confirm archive' }).click();
+  await expect(page.getByRole('heading', { name: 'Rotation Cup · Finished' })).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'Include archived' }).check();
+  await expect(page.getByRole('heading', { name: 'Rotation Cup · Archived' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Stats' }).click();
+  await page.getByText('Performance report', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Table', exact: true }).selectOption('Fabi');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByText(/Avg opponent Elo/).filter({ visible: true })).toHaveCount(4);
+  await page.setViewportSize({ width: 320, height: 768 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

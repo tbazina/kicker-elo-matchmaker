@@ -12,6 +12,7 @@ import {
 
 import { useGlobalStats, useMatches, useUsers } from '../api/hooks';
 import type { LeaderboardMode, Match, User } from '../api/types';
+import PerformanceReport from './PerformanceReport';
 import Avatar from '../match/Avatar';
 import { cssVar, useTheme } from '../theme';
 import { formatShortDate } from '../utils/date';
@@ -107,6 +108,7 @@ export default function StatsPage() {
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
+        <PerformanceReport />
         <Leaderboard
           players={players}
           colorByUserId={colorByUserId}

@@ -33,6 +33,7 @@ class UserOut(BaseModel):
     avatar_url: str | None
     role: Role
     has_password: bool
+    deactivation_pending: bool = False
     organization_id: int
     rating_attacker: float
     rating_defender: float
@@ -50,6 +51,7 @@ class UserOut(BaseModel):
             avatar_url=user.avatar_url,
             role=user.role,
             has_password=user.password_hash is not None,
+            deactivation_pending=user.deactivation_pending,
             organization_id=user.organization_id,
             rating_attacker=user.rating_attacker,
             rating_defender=user.rating_defender,

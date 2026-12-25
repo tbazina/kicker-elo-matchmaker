@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from .. import activity, auth, results, schemas
+from .. import activity, auth, results, schemas, standings
 from .. import models as m
 from ..db import begin_write, get_db
 
@@ -26,9 +26,9 @@ class PortablePlayer(BaseModel):
     player_key: PlayerKey | None = None
 
     def identity(self, version: int) -> str:
-        if version == 2:
+        if version >= 2:
             if self.player_key is None:
-                raise HTTPException(400, "Version 2 requires a player key for every player")
+                raise HTTPException(400, "This version requires a player key for every player")
             return self.player_key
         if self.player_key is not None:
             raise HTTPException(400, "Player keys require a version 2 file")
@@ -47,9 +47,21 @@ class PortableMatch(BaseModel):
     players: list[PortablePlayer] = Field(min_length=2, max_length=4)
 
 
+class EventPlayer(BaseModel):
+    player_key: PlayerKey
+    name: Name
+
+
+class EventMetadata(BaseModel):
+    ranking_rule: Literal["win_rate", "fair_dyp"]
+    attendance_field: list[EventPlayer] = Field(max_length=128)
+    archived: bool = False
+
+
 class ResultFile(BaseModel):
-    version: Literal[1, 2]
+    version: Literal[1, 2, 3]
     matches: list[PortableMatch] = Field(min_length=1, max_length=100000)
+    events: dict[str, EventMetadata] | None = None
 
 
 @dataclass
@@ -64,18 +76,53 @@ def export(
     org: int = Depends(auth.get_org_id),
     db: Session = Depends(get_db),
 ):
-    games = db.scalars(
-        select(m.Match)
-        .options(selectinload(m.Match.players))
-        .where(
-            m.Match.organization_id == org,
-            m.Match.voided.is_(False),
+    games = list(
+        db.scalars(
+            select(m.Match)
+            .options(selectinload(m.Match.players))
+            .where(
+                m.Match.organization_id == org,
+                m.Match.voided.is_(False),
+            )
+            .order_by(m.Match.created_at, m.Match.id)
         )
-        .order_by(m.Match.created_at, m.Match.id)
+    )
+    ids = {game.event_id for game in games if game.event_id is not None}
+    events = (
+        list(
+            db.scalars(
+                select(m.Tournament).where(
+                    m.Tournament.id.in_(ids),
+                    m.Tournament.organization_id == org,
+                )
+            )
+        )
+        if ids
+        else []
+    )
+    version = (
+        3 if any(event.ranking_rule == "fair_dyp" or event.archived_at for event in events) else 2
     )
     names = {u.id: u.name for u in db.scalars(select(m.User).where(m.User.organization_id == org))}
     return {
-        "version": 2,
+        "version": version,
+        **(
+            {
+                "events": {
+                    str(event.id): EventMetadata(
+                        ranking_rule=event.ranking_rule,
+                        archived=event.archived_at is not None,
+                        attendance_field=[
+                            EventPlayer(player_key=str(uid), name=names[uid])
+                            for uid in standings.attendance_field(db, event)
+                        ],
+                    ).model_dump(mode="json")
+                    for event in events
+                }
+            }
+            if version == 3
+            else {}
+        ),
         "matches": [
             PortableMatch(
                 mode=g.mode,
@@ -119,6 +166,31 @@ def validate_file(db: Session, org: int, bundle: ResultFile) -> dict[str, Import
     name_owners: dict[str, str] = {}
     player_ids: dict[str, int] = {}
     events = {}
+
+    def register_player(key: str, name: str) -> None:
+        name_key = name.translate(SQLITE_NOCASE)
+        if (
+            source_names.setdefault(key, name_key) != name_key
+            or name_owners.setdefault(name_key, key) != key
+        ):
+            raise HTTPException(400, f"Ambiguous player identity: {name}")
+        candidate = users.get(name_key)
+        if candidate and (
+            candidate.organization_id != org
+            or candidate.deleted_at
+            or candidate.deactivation_pending
+        ):
+            raise HTTPException(409, f"Player name conflicts with the roster: {name}")
+        mapping.setdefault(
+            key,
+            ImportPlayer(
+                candidate.name if candidate else name,
+                candidate.id if candidate else None,
+            ),
+        )
+
+    if bundle.version < 3 and bundle.events is not None:
+        raise HTTPException(400, "Tournament metadata requires a version 3 file")
     for i, game in enumerate(bundle.matches, 1):
         try:
             if game.event_key is not None:
@@ -131,24 +203,7 @@ def validate_file(db: Session, org: int, bundle: ResultFile) -> dict[str, Import
             players = []
             for player in game.players:
                 key = player.identity(bundle.version)
-                name_key = player.name.translate(SQLITE_NOCASE)
-                if (
-                    source_names.setdefault(key, name_key) != name_key
-                    or name_owners.setdefault(name_key, key) != key
-                ):
-                    raise HTTPException(400, f"Ambiguous player identity: {player.name}")
-                candidate = users.get(name_key)
-                if candidate and (candidate.organization_id != org or candidate.deleted_at):
-                    raise HTTPException(
-                        409, f"Player name conflicts with the roster: {player.name}"
-                    )
-                mapping.setdefault(
-                    key,
-                    ImportPlayer(
-                        candidate.name if candidate else player.name,
-                        candidate.id if candidate else None,
-                    ),
-                )
+                register_player(key, player.name)
                 players.append(
                     schemas.MatchPlayerIn(
                         user_id=player_ids.setdefault(key, len(player_ids) + 1),
@@ -159,6 +214,15 @@ def validate_file(db: Session, org: int, bundle: ResultFile) -> dict[str, Import
             results.validate_players(game.mode, players)
         except HTTPException as error:
             raise HTTPException(error.status_code, f"Match {i}: {error.detail}") from error
+    if bundle.version == 3:
+        if bundle.events is None or set(bundle.events) != set(events):
+            raise HTTPException(400, "Tournament metadata must match the events in the results")
+        for metadata in bundle.events.values():
+            keys = {player.player_key for player in metadata.attendance_field}
+            if len(keys) != len(metadata.attendance_field):
+                raise HTTPException(400, "Duplicate player in tournament attendance field")
+            for player in metadata.attendance_field:
+                register_player(player.player_key, player.name)
     return mapping
 
 
@@ -186,8 +250,13 @@ def import_results(
             for player in game.players:
                 player.identity(bundle.version)
         receipt_data = bundle.model_dump_json(
-            exclude={"matches": {"__all__": {"players": {"__all__": {"player_key"}}}}}
+            exclude={
+                "events": True,
+                "matches": {"__all__": {"players": {"__all__": {"player_key"}}}},
+            }
         )
+    elif bundle.version == 2:
+        receipt_data = bundle.model_dump_json(exclude={"events"})
     else:
         receipt_data = bundle.model_dump_json()
     digest = hashlib.sha256(receipt_data.encode()).hexdigest()
@@ -216,6 +285,7 @@ def import_results(
         if game.event_key is not None:
             event = events.get(game.event_key)
             if event is None:
+                metadata = (bundle.events or {}).get(game.event_key)
                 event = m.Tournament(
                     organization_id=org,
                     name=game.event_name,
@@ -223,6 +293,13 @@ def import_results(
                     goals=game.goals_to_win,
                     target=0,
                     state="finished",
+                    ranking_rule=metadata.ranking_rule if metadata else "win_rate",
+                    archived_at=m.utcnow() if metadata and metadata.archived else None,
+                    attendance_field=[
+                        mapping[p.player_key].user_id for p in metadata.attendance_field
+                    ]
+                    if metadata
+                    else None,
                 )
                 db.add(event)
                 db.flush()

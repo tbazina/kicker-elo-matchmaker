@@ -17,7 +17,7 @@ export default function ResultTools({ correction, close }: { correction?: Match;
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState('');
   const sayError = (reason: unknown) => setError(reason instanceof ApiError ? reason.message : 'Could not read the results file. Choose a valid JSON file and try again.');
-  const refresh = () => Promise.all(['matches', 'users', 'leaderboard', 'user-stats', 'global-stats', 'play'].map((key) =>
+  const refresh = () => Promise.all(['matches', 'users', 'leaderboard', 'user-stats', 'global-stats', 'play', 'performance', 'performance-options'].map((key) =>
     client.invalidateQueries({ queryKey: [key] })));
   const save = useMutation({
     mutationFn: (body: unknown) => api.post(`/api/matches/${correction?.id}/corrections`, body),
